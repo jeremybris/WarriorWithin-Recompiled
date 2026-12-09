@@ -1,0 +1,76 @@
+# Prince of Persia: Warrior Within - XBE Recomp
+
+An unofficial native PC port of the original Xbox version of Prince of Persia: Warrior Within, made by static
+recompilation with the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool.
+
+> [!NOTE]
+> This project does not include any game assets or game code. You must provide the files from your own legally
+> acquired copy of the game to build and play.
+
+![Title screen](docs/title.png)
+![Gameplay](docs/gameplay.png)
+
+## Status
+
+Work in progress. The game boots, its menus work and the opening level is playable. Later levels, controllers and
+languages other than English have had little or no testing.
+
+## Features
+
+- **Recomp settings panel** - F1, BACK + START, or the Recomp entry added to the game's own Options menu.
+- **Display** - fullscreen, borderless or windowed at any resolution, with widescreen (16:9) support.
+- **HDR** - HDR10 output with paper white and peak brightness sliders (Direct3D 12, with Windows HDR on).
+- **Graphics** - render scale, vertical sync, frame rate cap and anisotropic filtering.
+- **Exit Game** - an entry added to the main menu and the pause menu that closes the game.
+- **Skip intro videos**.
+- **Keyboard controls** alongside controllers.
+
+![Settings panel](docs/settings.png)
+
+The game runs at 30 frames per second, as on the console: its speed is tied to its frame rate.
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| W A S D | Move (Ctrl to walk) |
+| Arrow keys | Camera |
+| Space | A: jump, roll, confirm |
+| L | B: action, cancel |
+| J | X: primary weapon |
+| K | Y: secondary weapon, pick up |
+| Q | Left trigger: sand powers |
+| Shift | Right trigger: block, wall run |
+| E / R | Black / White |
+| T F G H | D-pad |
+| Enter or Esc | Start |
+| Backspace or Tab | Back |
+| F1 | Recomp settings |
+
+## Building
+
+1. Clone this repository.
+2. Put your game files in the `assets` folder: `default.xbe` with the game's folders beside it, or the disc image.
+3. Install Visual Studio 2022 with **Desktop development with C++**, **C++ Clang tools for Windows** and
+   **C++ CMake tools for Windows** (`build.bat` offers to add the last two), and [Git](https://git-scm.com/).
+4. Run `build.bat`. It fetches the SDK at the commit this port was built on, applies `patches/sdk.patch` (this
+   port's changes to the SDK's runtime) and builds. The first build recompiles the game and takes a while.
+   The exe is written to `out\build\release`.
+
+## Layout
+
+- `src/game` - hooks into the game's code.
+- `src/common` - the settings panel, keyboard controls and the entries added to the game's menus.
+- `config/game.toml` - the recompiler's configuration and the addresses of the XDK functions in the game.
+- `patches/sdk.patch` - changes to the SDK: HDR output, shadow map and glow fixes, frame pacing, push buffer support.
+- `tools` - scripts used while developing.
+
+## Credits
+
+- [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp), the recompiler and runtime this is built on.
+- [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) for the overridable function layout and instruction hooks.
+- [Zydis](https://github.com/zyantific/zydis) for decoding x86 instructions,
+  [toml++](https://github.com/marzer/tomlplusplus) for the configs, [Dear ImGui](https://github.com/ocornut/imgui)
+  for the settings overlay and [SDL](https://github.com/libsdl-org/SDL) for the window, input and controllers.
+
+Prince of Persia is a trademark of Ubisoft. This project is not affiliated with or endorsed by Ubisoft or Microsoft.

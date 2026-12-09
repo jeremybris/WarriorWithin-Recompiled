@@ -1,0 +1,9 @@
+# the game's files, the code recompiled from them and the build
+assets/
+generated/
+out/
+# fetched by tools\get-sdk.ps1
+sdk/
+refs/
+/*.png
+*.dmp

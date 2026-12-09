@@ -1,0 +1,326 @@
+// The recomp settings panel: F1, or BACK + START on a controller. Every change applies and saves at once.
+#include "menu.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include <imgui.h>
+
+#include "app/app.h"
+#include "kernel/kernel.h"
+#include "xdk/d3d8.h"
+
+namespace menu {
+
+namespace {
+
+std::atomic<bool> g_open{false};
+std::atomic<bool> g_ask_exit{false};
+
+// The game's own widescreen switch: set, its projection widens the view and its 2D layout keeps its shape
+// (read by sub_000C3310, sub_0045BC70 and others). Nothing in the game sets it on this console build.
+constexpr uint32_t kGameWidescreen = 0x945678;
+
+// the title screen's dark stone and red seal
+constexpr ImVec4 kPanelBg{0.03f, 0.03f, 0.035f, 0.95f};
+constexpr ImVec4 kBorder{0.55f, 0.10f, 0.10f, 0.90f};
+constexpr ImVec4 kText{0.90f, 0.89f, 0.87f, 1.0f};
+constexpr ImVec4 kDim{0.60f, 0.58f, 0.56f, 1.0f};
+constexpr ImVec4 kHeading{0.85f, 0.25f, 0.22f, 1.0f};
+constexpr ImVec4 kFrame{0.12f, 0.11f, 0.12f, 1.0f};
+constexpr ImVec4 kFrameHot{0.30f, 0.08f, 0.08f, 1.0f};
+constexpr ImVec4 kFrameActive{0.45f, 0.10f, 0.10f, 1.0f};
+constexpr std::pair<ImGuiCol, ImVec4> kColors[] = {
+    {ImGuiCol_WindowBg, kPanelBg},         {ImGuiCol_PopupBg, kPanelBg},          {ImGuiCol_Border, kBorder},
+    {ImGuiCol_Text, kText},                {ImGuiCol_FrameBg, kFrame},            {ImGuiCol_FrameBgHovered, kFrameHot},
+    {ImGuiCol_FrameBgActive, kFrameActive}, {ImGuiCol_Button, kFrame},             {ImGuiCol_ButtonHovered, kFrameHot},
+    {ImGuiCol_ButtonActive, kFrameActive},  {ImGuiCol_Header, kFrameHot},          {ImGuiCol_HeaderHovered, kFrameHot},
+    {ImGuiCol_HeaderActive, kFrameActive},  {ImGuiCol_CheckMark, kHeading},        {ImGuiCol_SliderGrab, kHeading},
+    {ImGuiCol_SliderGrabActive, kHeading},  {ImGuiCol_Separator, kBorder},         {ImGuiCol_NavHighlight, kHeading},
+};
+
+// every size the monitor offers, smallest first
+std::vector<app::Mode> Modes() {
+    std::vector<app::Mode> modes;
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    for (DWORD i = 0; EnumDisplaySettingsW(nullptr, i, &dm); i++) {
+        app::Mode m{dm.dmPelsWidth, dm.dmPelsHeight};
+        if (m.width < 640 || m.height < 480) continue;
+        bool seen = std::any_of(modes.begin(), modes.end(),
+                                [&](const app::Mode& o) { return o.width == m.width && o.height == m.height; });
+        if (!seen) modes.push_back(m);
+    }
+    std::sort(modes.begin(), modes.end(), [](const app::Mode& a, const app::Mode& b) {
+        return a.width != b.width ? a.width < b.width : a.height < b.height;
+    });
+    return modes;
+}
+
+std::string ModeName(uint32_t w, uint32_t h) {
+    if (!w || !h) {
+        app::Mode d = app::Desktop();
+        return "Desktop (" + std::to_string(d.width) + " x " + std::to_string(d.height) + ")";
+    }
+    return std::to_string(w) + " x " + std::to_string(h);
+}
+
+void Heading(const char* text) {
+    ImGui::Spacing();
+    ImGui::TextColored(kHeading, "%s", text);
+    ImGui::Separator();
+}
+
+// a combo over fixed names; true when the choice changed
+bool Choice(const char* label, uint32_t& index, const char* const* names, uint32_t count) {
+    bool changed = false;
+    if (ImGui::BeginCombo(label, names[std::min(index, count - 1)])) {
+        for (uint32_t i = 0; i < count; i++) {
+            if (ImGui::Selectable(names[i], i == index) && i != index) {
+                index = i;
+                changed = true;
+            }
+            if (i == index) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+bool DrawDisplay(app::Settings& s) {
+    bool changed = false;
+    Heading("Display");
+    static const char* const kModeNames[] = {"Fullscreen", "Borderless window", "Window"};
+    uint32_t mode = uint32_t(s.display_mode);
+    if (Choice("Display mode", mode, kModeNames, 3)) {
+        s.display_mode = app::DisplayMode(mode);
+        changed = true;
+    }
+    static const std::vector<app::Mode> modes = Modes();
+    if (ImGui::BeginCombo("Resolution", ModeName(s.width, s.height).c_str())) {
+        if (ImGui::Selectable(ModeName(0, 0).c_str(), !s.width) && s.width) {
+            s.width = s.height = 0;
+            changed = true;
+        }
+        for (const app::Mode& m : modes) {
+            bool current = m.width == s.width && m.height == s.height;
+            if (ImGui::Selectable(ModeName(m.width, m.height).c_str(), current) && !current) {
+                s.width = m.width;
+                s.height = m.height;
+                changed = true;
+            }
+            if (current) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    static const char* const kAspectNames[] = {"Auto (by resolution)", "Off (4:3)", "On (16:9)"};
+    changed |= Choice("Widescreen", s.aspect, kAspectNames, 3);
+    return changed;
+}
+
+// HDR output, the brightness of the game's white and of its highlights
+bool DrawHdr(app::Settings& s) {
+    bool changed = false;
+    Heading("HDR");
+    app::Hdr state = app::HdrState();
+    bool usable = state != app::Hdr::NoRenderer;
+    ImGui::BeginDisabled(!usable);
+    changed |= ImGui::Checkbox("HDR", &s.hdr);
+    ImGui::EndDisabled();
+    if (!usable) {
+        ImGui::TextColored(kDim, "HDR needs the Direct3D 12 renderer");
+    } else if (state == app::Hdr::DisplayOff) {
+        ImGui::TextColored(kDim, s.hdr ? "Waiting for Windows HDR: turn on HDR for this display in Windows"
+                                       : "Windows HDR is off for this display");
+    } else if (state == app::Hdr::On) {
+        ImGui::TextColored(kDim, "HDR is on");
+    }
+    ImGui::BeginDisabled(!usable || !s.hdr);
+    int paper = int(s.hdr_paper), peak = int(s.hdr_peak);
+    if (ImGui::SliderInt("Paper white", &paper, int(app::kHdrPaperMin), int(app::kHdrPaperMax), "%d nits")) {
+        s.hdr_paper = uint32_t(std::clamp(paper / 10 * 10, int(app::kHdrPaperMin), int(app::kHdrPaperMax)));
+        changed = true;
+    }
+    if (ImGui::SliderInt("Peak brightness", &peak, int(app::kHdrPeakMin), int(app::kHdrPeakMax), "%d nits")) {
+        s.hdr_peak = uint32_t(std::clamp(peak / 50 * 50, int(app::kHdrPeakMin), int(app::kHdrPeakMax)));
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    if (uint32_t display = app::HdrDisplayPeak(); usable && display)
+        ImGui::TextColored(kDim, "This display reports a peak of %u nits", display);
+    return changed;
+}
+
+bool DrawGraphics(app::Settings& s) {
+    bool changed = false;
+    Heading("Graphics");
+    int percent = int(s.render_percent);
+    if (ImGui::SliderInt("Render scale", &percent, 50, 200, "%d%%")) {
+        s.render_percent = uint32_t(std::clamp(percent / 25 * 25, 50, 200));
+        changed = true;
+    }
+    changed |= ImGui::Checkbox("Vertical sync", &s.vsync);
+    // a cap from the settings file that is not listed keeps its place in the list
+    static const uint32_t kCaps[] = {30, 60, 90, 120, 144, 165, 240, app::kFpsCapRefresh, 0};
+    constexpr uint32_t kCapCount = uint32_t(std::size(kCaps));
+    auto cap_name = [](uint32_t cap) {
+        if (cap == app::kFpsCapRefresh) return std::string("Monitor refresh rate");
+        return cap ? std::to_string(cap) + " fps" : std::string("Unlimited");
+    };
+    if (ImGui::BeginCombo("Frame rate cap", cap_name(s.fps_cap).c_str())) {
+        for (uint32_t i = 0; i < kCapCount; i++) {
+            bool current = kCaps[i] == s.fps_cap;
+            if (ImGui::Selectable(cap_name(kCaps[i]).c_str(), current) && !current) {
+                s.fps_cap = kCaps[i];
+                changed = true;
+            }
+            if (current) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    if (uint32_t game = app::GameRate(); game && (!s.fps_cap || s.fps_cap > game || s.fps_cap == app::kFpsCapRefresh))
+        ImGui::TextColored(kDim, "The game runs at %u fps: its speed is tied to it", game);
+    static const char* const kAnisoNames[] = {"As the game asks", "2x", "4x", "8x", "16x"};
+    static const uint32_t kAniso[] = {0, 2, 4, 8, 16};
+    uint32_t aniso = 0;
+    for (uint32_t i = 0; i < 5; i++)
+        if (kAniso[i] == s.aniso) aniso = i;
+    if (Choice("Anisotropic filtering", aniso, kAnisoNames, 5)) {
+        s.aniso = kAniso[aniso];
+        changed = true;
+    }
+    return changed;
+}
+
+void DrawPanel(double fps) {
+    ImGuiIO& io = ImGui::GetIO();
+    float em = std::max(16.0f, io.DisplaySize.y / 36.0f);
+    float scale = em / ImGui::GetFontSize();
+    for (const auto& [slot, colour] : kColors) ImGui::PushStyleColor(slot, colour);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em, em * 0.8f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(em * 0.4f, em * 0.25f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(em * 0.5f, em * 0.4f));
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(io.DisplaySize.x * 0.92f, em * 30), 0));
+    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoCollapse;
+    static bool was_open = false;
+    if (!was_open) ImGui::SetNextWindowFocus();
+    was_open = true;
+    if (ImGui::Begin("##recomp", nullptr, kFlags)) {
+        ImGui::SetWindowFontScale(scale);
+        ImGui::TextColored(kHeading, "RECOMP SETTINGS");
+        ImGui::SameLine();
+        ImGui::TextColored(kDim, "  %.0f fps", fps);
+        ImGui::PushItemWidth(em * 14);
+        app::Settings& s = app::Get();
+        bool display = DrawDisplay(s);
+        bool other = DrawHdr(s);
+        other |= DrawGraphics(s);
+        Heading("Game");
+        other |= ImGui::Checkbox("Skip intro videos", &Opt().skip_intros);
+        ImGui::PopItemWidth();
+        if (display || other) app::Save();
+        if (display) app::ApplyDisplay();
+        ImGui::Spacing();
+        ImGui::Separator();
+        if (ImGui::Button("Close")) g_open = false;
+        ImGui::SameLine();
+        ImGui::TextColored(kDim, "F1 or BACK + START   Changes apply at once");
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(4);
+    ImGui::PopStyleColor(int(std::size(kColors)));
+    if (!g_open) was_open = false;
+}
+
+void Line(const char* text, float size, ImVec2 at, float alpha) {
+    ImFont* font = ImGui::GetFont();
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    dl->AddText(font, size, ImVec2(at.x + 1, at.y + 1), ImGui::GetColorU32(ImVec4(0, 0, 0, alpha)), text);
+    dl->AddText(font, size, at, ImGui::GetColorU32(ImVec4(kText.x, kText.y, kText.z, alpha)), text);
+}
+
+// a line at the bottom for the first seconds, so the panel can be found
+void DrawHint() {
+    using clock = std::chrono::steady_clock;
+    static const clock::time_point start = clock::now();
+    float t = std::chrono::duration<float>(clock::now() - start).count();
+    constexpr float kShown = 12.0f, kFade = 2.0f;
+    if (t > kShown) return;
+    float alpha = std::min(1.0f, (kShown - t) / kFade);
+    ImGuiIO& io = ImGui::GetIO();
+    float size = std::max(15.0f, io.DisplaySize.y / 40.0f);
+    const char* text = "F1 or BACK + START: recomp settings";
+    ImVec2 extent = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, text);
+    Line(text, size, ImVec2(io.DisplaySize.x - extent.x - size, io.DisplaySize.y - extent.y - size * 0.8f), alpha);
+}
+
+// asked before the game closes: the controller answers in keyboard::Pad, the mouse here
+void DrawExitQuestion() {
+    ImGuiIO& io = ImGui::GetIO();
+    float em = std::max(16.0f, io.DisplaySize.y / 36.0f);
+    for (const auto& [slot, colour] : kColors) ImGui::PushStyleColor(slot, colour);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em, em * 0.8f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(em * 0.6f, em * 0.25f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(em * 0.5f, em * 0.5f));
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize;
+    float scale = em / ImGui::GetFontSize();
+    if (ImGui::Begin("##exit", nullptr, kFlags)) {
+        ImGui::SetWindowFontScale(scale);
+        ImGui::TextColored(kHeading, "EXIT GAME");
+        ImGui::Separator();
+        ImGui::TextUnformatted("Close the game and return to Windows?");
+        ImGui::TextColored(kDim, "Progress since the last save is lost.");
+        ImGui::Spacing();
+        if (ImGui::Button("Exit")) PostMessageW(static_cast<HWND>(app::Window()), WM_CLOSE, 0, 0);
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) g_ask_exit = false;
+        ImGui::SameLine();
+        ImGui::TextColored(kDim, "  A: exit   B: cancel");
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(4);
+    ImGui::PopStyleColor(int(std::size(kColors)));
+}
+
+}  // namespace
+
+Options& Opt() {
+    static Options o;
+    return o;
+}
+
+bool Open() { return g_open; }
+void Toggle() { g_open = !g_open; }
+void AskExit(bool ask) { g_ask_exit = ask; }
+bool AskingExit() { return g_ask_exit; }
+
+void Draw(double fps) {
+    // each frame: the setting can change mid game
+    bool wide = app::Widescreen();
+    *static_cast<uint8_t*>(kernel::HostPtr(kGameWidescreen)) = wide ? 1 : 0;
+    // the game leaves most of its 2D (logo, menus, HUD) at 4:3 coordinates: keep their shape on the wider frame
+    d3d::State().squeeze_x = wide ? 0.75f : 1.0f;
+    ImGui::GetIO().MouseDrawCursor = g_open || g_ask_exit;
+    if (g_ask_exit) DrawExitQuestion();
+    else if (g_open) DrawPanel(fps);
+    else DrawHint();
+}
+
+}  // namespace menu
