@@ -134,7 +134,7 @@ bool StringIs(uint32_t va, const char* text) {
 }  // namespace
 
 void Install() {
-    fs::path out_dir = app::ExeDir() / "cache" / "menu";
+    fs::path out_dir = app::DataDir() / "cache" / "menu";
     for (const char* language : kLanguages) {
         for (const Addition& a : kAdditions) {
             std::string device = std::string("\\Device\\CdRom0\\Menu\\") + language + "\\" + a.package;

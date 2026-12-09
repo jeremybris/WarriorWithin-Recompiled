@@ -1,5 +1,5 @@
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 9c1f9e5..4549eea 100644
+index 9c1f9e5..9385546 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
 @@ -14,6 +14,9 @@ struct Pad;
@@ -26,7 +26,31 @@ index 9c1f9e5..4549eea 100644
      uint32_t aniso = 0;              // 0 as the game asks
      Renderer renderer = DefaultRenderer();  // one that fails to start, or loses the GPU, gives way to the others
      bool custom_textures = true;     // images in textures\replacement\ beside the exe replace the game's
-@@ -115,5 +122,14 @@ extern const GameInfo kGame;
+@@ -55,6 +62,15 @@ float RenderScale(uint32_t guest_height);
+ bool Widescreen();
+ 
+ std::filesystem::path ExeDir();
++// Where everything the game writes goes (settings, saves, logs, caches, the built game code): beside the exe, or the
++// one folder a launcher names in RECOMPLAUNCHER_DATA.
++std::filesystem::path DataDir();
++// --game <path> or --game=<path> on the command line: the player's copy, a disc image or the folder of its files,
++// in place of the one in assets; empty without it
++std::filesystem::path GameArgument();
++// --prepare on the command line: build the game code without a window, print progress lines, and exit
++bool PrepareOnly();
++void Say(const std::wstring& line);  // a line on standard output, in UTF-8: what a launcher reads from --prepare
+ // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
+ // image (.iso), which it mounts as D:; false after telling the player what is missing
+ struct GameFiles {
+@@ -66,6 +82,7 @@ std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
+ // the recompiled code, <exe>.dll, built from the game in assets when missing or out of date (game_code.cpp) and
+ // loaded; false after telling the player why the game cannot start, or when they chose not to start it yet
+ bool PrepareGameCode(const GameFiles& game);
++int PrepareGameCodeOnly(const GameFiles& game);  // --prepare: the same build, windowless; the process's exit code
+ int Instance();  // --instance N on the command line, 0 without: a second copy on this PC for system link tests
+ void* Window();  // HWND
+ // boot splash: GameInfo::splash .bmp or .png beside the exe, up before the game window
+@@ -115,5 +132,14 @@ extern const GameInfo kGame;
  
  // sleeps out the rest of the frame for the fps cap
  void Pace();
@@ -41,11 +65,188 @@ index 9c1f9e5..4549eea 100644
 +uint32_t HdrDisplayPeak();  // nits the display reports, 0 unknown
  
  }  // namespace app
+diff --git a/runtime/app/game_code.cpp b/runtime/app/game_code.cpp
+index a9ad5ad..25f0608 100644
+--- a/runtime/app/game_code.cpp
++++ b/runtime/app/game_code.cpp
+@@ -124,12 +124,16 @@ std::vector<Image> Images() {
+     return images;
+ }
+ 
+-fs::path WorkDir(const Image& image) { return CompilerDir() / "work" / image.exe; }
+-fs::path CodeDll(const Image& image) { return ExeDir() / (image.exe + L".dll"); }
++// in the compiler folder, or with a data folder of its own in that folder's cache: a release replaces the compiler
++fs::path WorkDir(const Image& image) {
++    if (DataDir() != ExeDir()) return DataDir() / "cache" / "build" / image.exe;
++    return CompilerDir() / "work" / image.exe;
++}
++fs::path CodeDll(const Image& image) { return DataDir() / (image.exe + L".dll"); }
+ // beside the DLL, so deleting the compiler folder keeps it
+-fs::path StampFile(const Image& image) { return ExeDir() / (image.exe + L"_built.txt"); }
++fs::path StampFile(const Image& image) { return DataDir() / (image.exe + L"_built.txt"); }
+ std::wstring Quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
+-fs::path CompileLog() { return ExeDir() / "logs" / "compile.log"; }
++fs::path CompileLog() { return DataDir() / "logs" / "compile.log"; }
+ 
+ // keeps the failed step for the message the player sees; false, to return
+ bool RecordFailure(const std::wstring& what) {
+@@ -419,6 +423,11 @@ bool Link(const Target& target, Processes& run) {
+ }
+ 
+ bool Build(std::vector<Target>& targets) {
++    // a build cut short must not look finished: the stamp goes first and is written again by Link
++    for (const Target& target : targets) {
++        std::error_code ec;
++        fs::remove(StampFile(*target.image), ec);
++    }
+     Processes run;
+     if (!Translate(targets, run)) return false;
+     std::vector<Job> jobs;
+@@ -751,6 +760,59 @@ bool BuildWithWindow(std::vector<Target>& targets) {
+ 
+ }  // namespace
+ 
++// For a launcher's setup step: no window, nothing asked, "progress <0..1> <text>" lines on standard output, exit
++// code 0 when the code is built. A build that is current says so and is left alone.
++int PrepareGameCodeOnly(const GameFiles& game) {
++    std::wstring mutex_name = std::wstring(kGame.name) + L"-GameCode";
++    HANDLE lock = CreateMutexW(nullptr, FALSE, mutex_name.c_str());
++    WaitForSingleObject(lock, INFINITE);
++    std::vector<Image> images = Images();
++    std::vector<Target> stale = StaleTargets(game, images);
++    if (stale.empty()) {
++        Say(L"progress 1 Already built");
++        return 0;
++    }
++    if (std::wstring blocker = Blocker(stale); !blocker.empty()) {
++        Say(blocker);
++        return 1;
++    }
++    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
++    std::atomic<bool> finished{false};
++    bool ok = false;
++    std::thread worker([&] {
++        ok = Build(stale);
++        finished = true;
++    });
++    // a line when the text changes, and one a minute at least so the step is never taken for stuck
++    constexpr int64_t kQuietMs = 60000;
++    std::wstring last;
++    int64_t said = 0;
++    while (!finished) {
++        std::wstring text = StageText();
++        if (std::wstring left = TimeLeftText(); !left.empty()) text += L" (" + left + L")";
++        if (text != last || NowMs() - said > kQuietMs) {
++            wchar_t fraction[16];
++            // the bar's last part is the link
++            swprintf(fraction, std::size(fraction), L"%.3f", double(std::min(Fraction(), 1.0f)) * 0.97);
++            Say(std::wstring(L"progress ") + fraction + L" " + text);
++            last = text;
++            said = NowMs();
++        }
++        Sleep(500);
++    }
++    worker.join();
++    SetThreadExecutionState(ES_CONTINUOUS);
++    ReleaseMutex(lock);
++    CloseHandle(lock);
++    if (ok) {
++        Say(L"progress 1 Built");
++        return 0;
++    }
++    Say(CompileLogTail());
++    Say(g_failure.empty() ? L"The game's code could not be built." : g_failure);
++    return 1;
++}
++
+ bool PrepareGameCode(const GameFiles& game) {
+     // one build at a time: a second copy of the game started meanwhile waits for it, then finds the DLL current
+     std::wstring mutex_name = std::wstring(kGame.name) + L"-GameCode";
+diff --git a/runtime/app/game_files.cpp b/runtime/app/game_files.cpp
+index a7ddee4..b1baa3b 100644
+--- a/runtime/app/game_files.cpp
++++ b/runtime/app/game_files.cpp
+@@ -9,6 +9,7 @@
+ #include <windows.h>
+ 
+ #include <algorithm>
++#include <cstring>
+ #include <cwctype>
+ #include <fstream>
+ #include <string_view>
+@@ -86,17 +87,18 @@ bool FindGame(GameFiles& game) {
+     GameFiles other;
+     std::unique_ptr<kernel::Disc> other_disc;
+     fs::path other_name;
++    fs::path dir = assets;  // the folder of the copy being looked at
+     auto consider = [&](const fs::path& name, std::vector<uint8_t> xbe, std::unique_ptr<kernel::Disc> disc) {
+         std::string sha = Sha1(xbe);
+         bool match = Runs(sha);
+         LOGR("Game: %s in %s, sha1 %s%s", IMAGE_XBE, name.string().c_str(), sha.c_str(), match ? "" : ", another release");
+         if (match) {
+-            game = {assets, std::move(xbe)};
++            game = {dir, std::move(xbe)};
+             kernel::MountDisc(std::move(disc));
+             return true;
+         }
+         if (other_name.empty()) {
+-            other = {assets, std::move(xbe)};
++            other = {dir, std::move(xbe)};
+             other_disc = std::move(disc);
+             other_name = name;
+         }
+@@ -104,6 +106,26 @@ bool FindGame(GameFiles& game) {
+     };
+ 
+     std::vector<uint8_t> xbe;
++    // --game: the copy a launcher or a shortcut names, a folder of the game's files or a disc image, before assets
++    if (fs::path named = GameArgument(); !named.empty()) {
++        if (fs::is_directory(named, ec)) {
++            dir = named;
++            if (ReadHostFile(named / IMAGE_XBE, xbe) && consider(named, std::move(xbe), nullptr)) return true;
++        } else {
++            dir = assets.empty() ? named.parent_path() : assets;
++            auto disc = std::make_unique<kernel::Disc>();
++            std::string error;
++            if (!disc->Open(named, error)) LOGW("game: %s: %s", named.string().c_str(), error.c_str());
++            else if (!disc->Load(IMAGE_XBE, xbe)) LOGW("game: %s has no %s", named.string().c_str(), IMAGE_XBE);
++            else if (consider(named, std::move(xbe), std::move(disc))) return true;
++        }
++        dir = assets;
++        // a setup step is about the copy it was given: no other one stands in for it
++        if (PrepareOnly()) {
++            assets.clear();
++            isos.clear();
++        }
++    }
+     if (!assets.empty() && ReadHostFile(assets / IMAGE_XBE, xbe) && consider(assets, std::move(xbe), nullptr)) return true;
+     for (const fs::path& iso : isos) {
+         auto disc = std::make_unique<kernel::Disc>();
+@@ -119,6 +141,14 @@ bool FindGame(GameFiles& game) {
+         if (consider(iso, std::move(xbe), std::move(disc))) return true;
+     }
+ 
++    // --prepare has no window and asks nothing: the launcher shows the reason beside the copy the player picked
++    if (PrepareOnly()) {
++        Say(other_name.empty() ? std::wstring(L"wrong-input game That is not a copy of the game: it has no ") +
++                                     std::wstring(IMAGE_XBE, IMAGE_XBE + std::strlen(IMAGE_XBE)) + L"."
++                               : L"wrong-input game That is a different release of the game than this build was made "
++                                 L"from.");
++        return false;
++    }
+     if (other_name.empty()) {
+         MessageBoxW(nullptr, kGame.missing, kGame.short_title, MB_ICONERROR);
+         return false;
 diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
-index cdd9cdb..b239215 100644
+index cdd9cdb..068dc6b 100644
 --- a/runtime/app/main.cpp
 +++ b/runtime/app/main.cpp
-@@ -10,6 +10,7 @@
+@@ -6,10 +6,12 @@
+ #define NOMINMAX
+ #endif
+ #include <windows.h>
++#include <shellapi.h>
+ #include <dbghelp.h>
  #include <timeapi.h>
  
  #include <algorithm>
@@ -53,7 +254,71 @@ index cdd9cdb..b239215 100644
  #include <chrono>
  #include <csignal>
  #include <cwchar>
-@@ -220,11 +221,27 @@ uint32_t RefreshRate() {
+@@ -49,7 +51,7 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
+         }
+         kernel::LogGuestStack(*t->ctx, 256);
+     }
+-    auto dir = ExeDir() / "CrashDumps";
++    auto dir = DataDir() / "CrashDumps";
+     CreateDirectoryW(dir.c_str(), nullptr);
+     SYSTEMTIME t;
+     GetLocalTime(&t);
+@@ -179,6 +181,54 @@ std::filesystem::path ExeDir() {
+     return std::filesystem::path(p).parent_path();
+ }
+ 
++std::filesystem::path DataDir() {
++    static const std::filesystem::path dir = [] {
++        wchar_t p[1024];
++        DWORD n = GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", p, DWORD(std::size(p)));
++        if (n && n < std::size(p)) {
++            std::filesystem::path data(p);
++            std::error_code ec;
++            std::filesystem::create_directories(data, ec);
++            if (std::filesystem::is_directory(data, ec)) return data;
++        }
++        return ExeDir();
++    }();
++    return dir;
++}
++
++namespace {
++// the value of --name <value> or --name=<value>, empty without it
++std::wstring Argument(const wchar_t* name) {
++    int argc = 0;
++    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
++    std::wstring value, key = name;
++    for (int i = 1; argv && i < argc; i++) {
++        std::wstring a = argv[i];
++        if (a == key && i + 1 < argc) value = argv[i + 1];
++        else if (a.rfind(key + L"=", 0) == 0) value = a.substr(key.size() + 1);
++    }
++    if (argv) LocalFree(argv);
++    return value;
++}
++}  // namespace
++
++std::filesystem::path GameArgument() { return Argument(L"--game"); }
++
++bool PrepareOnly() {
++    static const bool prepare = std::wcsstr(GetCommandLineW(), L"--prepare") != nullptr;
++    return prepare;
++}
++
++void Say(const std::wstring& line) {
++    int n = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), nullptr, 0, nullptr, nullptr);
++    std::string text(size_t(n), 0);
++    WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), text.data(), n, nullptr, nullptr);
++    text += "\n";
++    DWORD written = 0;
++    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
++    if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, text.data(), DWORD(text.size()), &written, nullptr);
++}
++
+ int Instance() {
+     static const int n = [] {
+         const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--instance");
+@@ -220,11 +270,27 @@ uint32_t RefreshRate() {
  
  }  // namespace
  
@@ -81,10 +346,45 @@ index cdd9cdb..b239215 100644
      auto now = clock::now();
      if (!cap) {
          next = now;
+@@ -261,7 +327,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+     bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
+     std::string log = app::kGame.log;
+     if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
+-    logx::Init((app::ExeDir() / "logs").string(), log, relaunched);
++    logx::Init((app::DataDir() / "logs").string(), log, relaunched);
+     app::Load();
+     if (app::kGame.init) app::kGame.init();
+     if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
+@@ -269,6 +335,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+ 
+     app::GameFiles game;
+     if (!app::FindGame(game)) return 1;
++    if (app::PrepareOnly()) return app::PrepareGameCodeOnly(game);
+     if (!app::PrepareGameCode(game)) return 1;
+ 
+     bool splash = app::OpenSplash(), handover = app::StartHandover();
+@@ -304,7 +371,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+     std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
+     if (app::Instance())
+         SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
+-    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::ExeDir() / hdd).string())) {
++    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::DataDir() / hdd).string())) {
+         MessageBoxW(app::g_hwnd, L"The game failed to start, see the log in the logs folder.", app::kGame.short_title,
+                     MB_ICONERROR);
+         return 1;
 diff --git a/runtime/app/settings.cpp b/runtime/app/settings.cpp
-index fef8136..39d5bb9 100644
+index fef8136..1ef9a1d 100644
 --- a/runtime/app/settings.cpp
 +++ b/runtime/app/settings.cpp
+@@ -37,7 +37,7 @@ Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
+     return fallback;
+ }
+ 
+-std::filesystem::path File() { return ExeDir() / kGame.settings; }
++std::filesystem::path File() { return DataDir() / kGame.settings; }
+ 
+ }  // namespace
+ 
 @@ -65,9 +65,13 @@ void Load() {
          if (mode == kModes[i]) s.display_mode = DisplayMode(i);
      s.width = t["width"].value_or(s.width);
@@ -590,6 +890,19 @@ index cb41514..ddc2952 100644
  };
  
  }  // namespace gpu
+diff --git a/runtime/gpu/texturedumper.cpp b/runtime/gpu/texturedumper.cpp
+index a5310aa..fb5e438 100644
+--- a/runtime/gpu/texturedumper.cpp
++++ b/runtime/gpu/texturedumper.cpp
+@@ -494,7 +494,7 @@ bool LatchSettings() {
+     Latched now{s.custom_textures, s.dump_textures, s.texture_dump_format};
+     if (now == g.set) return false;
+     g.set = now;
+-    fs::path root = app::ExeDir() / "textures";
++    fs::path root = app::DataDir() / "textures";
+     g.pack_dir = root / "replacement";
+     if (now.dumping) {
+         g.dump_dir = root / "dumps";
 diff --git a/runtime/gpu/vertex.cpp b/runtime/gpu/vertex.cpp
 index 0b95c4b..174ab49 100644
 --- a/runtime/gpu/vertex.cpp

@@ -47,6 +47,16 @@ The game runs at 30 frames per second, as on the console: its speed is tied to i
 | Backspace or Tab | Back |
 | F1 | Recomp settings |
 
+## Launchers and command line
+
+- `PoPWW.exe --game <path>` (or `--game=<path>`) starts the game from a copy anywhere on the PC: its disc image, or
+  the folder holding `default.xbe`. Without it the game is looked for in the `assets` folder, as before.
+- `PoPWW.exe --prepare --game=<path>` builds the game's code without a window, printing `progress` lines, and exits.
+- Everything the game writes (settings, saves in `hdd`, logs, crash dumps, caches, the built `PoPWW.dll`) goes beside
+  the exe. When the `RECOMPLAUNCHER_DATA` environment variable names a folder, it all goes there instead.
+- `recomplauncher.json` describes all of this to [RecompLauncher](https://recomplauncher.com). `release.bat <version>`
+  packs it at the top of `WarriorWithin-Recompiled-v<version>-Windows-x64.zip`.
+
 ## Building
 
 1. Clone this repository.
