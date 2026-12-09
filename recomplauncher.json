@@ -118,10 +118,12 @@
     },
     {
       "id": "fps_cap", "label": "Frame rate cap", "group": "Graphics",
-      "help": "The game runs at 30 fps, as on the console, and its speed is tied to that: a higher cap changes nothing.",
+      "help": "The console ran the game at 30 fps. Here its speed follows the real frame time, so it plays the same at any rate.",
       "choices": [
         { "label": "60 fps", "set": { "fps_cap": "60" } },
         { "label": "30 fps", "set": { "fps_cap": "30" } },
+        { "label": "120 fps", "set": { "fps_cap": "120" } },
+        { "label": "144 fps", "set": { "fps_cap": "144" } },
         { "label": "Monitor refresh rate", "set": { "fps_cap": "1" } },
         { "label": "Unlimited", "set": { "fps_cap": "0" } }
       ],

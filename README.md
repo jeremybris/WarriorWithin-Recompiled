@@ -22,6 +22,7 @@ languages other than English have had little or no testing.
 - **Recomp settings panel** - F1, BACK + START, or the Recomp entry added to the game's own Options menu.
 - **Display** - fullscreen, borderless or windowed at any resolution, with widescreen (16:9) support.
 - **HDR** - HDR10 output with paper white and peak brightness sliders (Direct3D 12, with Windows HDR on).
+- **High frame rates** - 60, 120, 144 fps or more instead of the console's 30.
 - **Graphics** - render scale, vertical sync, frame rate cap and anisotropic filtering.
 - **No compile stutter** - compiled shaders and the list of pipelines are kept in `cache`, so only the first run
   makes them, in the background. `async_shaders = false` in `settings.toml` makes draws wait for them instead.
@@ -31,7 +32,9 @@ languages other than English have had little or no testing.
 
 ![Settings panel](docs/settings.png)
 
-The game runs at 30 frames per second, as on the console: its speed is tied to its frame rate.
+The console ran the game at 30 frames per second, with a time step fixed to that rate. Here the time step follows the
+real frame time, so the game plays at the same speed at any frame rate: the frame rate cap of the settings decides
+(60 by default). A cap of 30 gives the console's pace.
 
 ## Keyboard
 
