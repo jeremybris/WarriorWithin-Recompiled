@@ -3,6 +3,8 @@
 An unofficial native PC port of the original Xbox version of Prince of Persia: Warrior Within, made by static
 recompilation with the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool.
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 > [!NOTE]
 > This project does not include any game assets or game code. You must provide the files from your own legally
 > acquired copy of the game to build and play.
