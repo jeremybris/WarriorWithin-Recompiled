@@ -479,10 +479,35 @@ index 0186e49..92ea7b1 100644
  
  // a smaller depth surface's console size, above the address bits
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 7945608..f3da2a5 100644
+index 7945608..de6da5c 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
-@@ -382,6 +382,15 @@ private:
+@@ -52,6 +52,7 @@ constexpr uint64_t kStaleFrames = 8;  // frames a target may go unused and still
+ constexpr uint64_t kUploadSize = 64ull << 20;
+ // a draw starting with less than this left in the frame's ring waits for the GPU and starts the ring over
+ constexpr uint64_t kUploadReserve = 8ull << 20;
++constexpr uint32_t kUploadChunks = 8;  // the ring and the chunks after it a frame may fill before it waits for the GPU
+ constexpr uint32_t kSrvCount = 3 * 32768;
+ constexpr uint32_t kSamplerCount = 2048;
+ constexpr uint32_t kRtvCount = 1024;
+@@ -229,7 +230,15 @@ private:
+         ComPtr<ID3D12CommandAllocator> alloc;
+         ComPtr<ID3D12Resource> upload;
+         uint8_t* map = nullptr;
+-        uint64_t used = 0;
++        uint64_t used = 0;  // of the chunk being filled
++        // A frame that uploads more than the ring holds carries on in further chunks, made when first needed and
++        // kept: waiting for the GPU to free the ring in the middle of a frame costs that frame's whole GPU time.
++        struct Chunk {
++            ComPtr<ID3D12Resource> res;
++            uint8_t* map = nullptr;
++        };
++        std::vector<Chunk> more;
++        uint32_t chunk = 0;  // 0 the ring, else more[chunk - 1]
+         uint64_t fence = 0;
+         std::vector<ComPtr<ID3D12Resource>> garbage;
+         uint32_t srv = 0;
+@@ -382,6 +391,15 @@ private:
      void ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator it);
      bool CreateTargetResource(Target& t, const Surface& s);
      bool CreateTargetView(Target& t);
@@ -498,7 +523,7 @@ index 7945608..f3da2a5 100644
      // UploadTarget, then its step
      void UploadTarget(Target& t, const Surface& s);
      ComPtr<ID3D12Resource> CreatePixelTexture(const std::vector<uint8_t>& px, uint32_t pitch, uint32_t w, uint32_t h);
-@@ -425,6 +434,22 @@ private:
+@@ -425,6 +443,22 @@ private:
      ComPtr<ID3D12CommandQueue> queue_;
      ComPtr<IDXGISwapChain3> swap_;
      ComPtr<ID3D12Resource> bb_[kFrames];
@@ -521,7 +546,48 @@ index 7945608..f3da2a5 100644
      ComPtr<ID3D12Fence> fence_;
      HANDLE event_ = nullptr;
      bool ready_ = false;  // Init got as far as ImGui's renderer
-@@ -1587,6 +1612,72 @@ void D3D12Backend::ReleasePackTextures() {
+@@ -726,6 +760,7 @@ void D3D12Backend::Submit(bool wait) {
+         f.alloc->Reset();
+         f.garbage.clear();
+         f.used = 0;
++        f.chunk = 0;
+         f.srv = 0;
+         view_sets_.clear();
+         cl_->Reset(f.alloc.Get(), nullptr);
+@@ -763,9 +798,31 @@ D3D12Backend::Alloc D3D12Backend::Upload(uint64_t size, uint64_t align) {
+     Frame& f = CurrentFrame();
+     g_perf.upload += size;
+     uint64_t o = (f.used + align - 1) & ~(align - 1);
++    if (o + size > kUploadSize && size <= kUploadSize && f.chunk + 1 < kUploadChunks) {
++        // the next chunk, made on its first use
++        if (f.chunk == f.more.size()) {
++            Frame::Chunk c;
++            D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_UPLOAD};
++            D3D12_RESOURCE_DESC bd = BufferDesc(kUploadSize);
++            if (SUCCEEDED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd,
++                                                        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
++                                                        IID_PPV_ARGS(&c.res))) &&
++                SUCCEEDED(c.res->Map(0, nullptr, reinterpret_cast<void**>(&c.map)))) {
++                LOGI("d3d12: upload chunk %u for a frame past %llu MB", unsigned(f.more.size() + 1),
++                     (unsigned long long)((f.more.size() + 1) * (kUploadSize >> 20)));
++                f.more.push_back(std::move(c));
++            }
++        }
++        if (f.chunk < f.more.size()) {
++            f.chunk++;
++            f.used = o = 0;
++        }
++    }
+     if (o + size <= kUploadSize) {
+         f.used = o + size;
+-        return {f.upload.Get(), o, f.map + o, f.upload->GetGPUVirtualAddress() + o};
++        ID3D12Resource* res = f.chunk ? f.more[f.chunk - 1].res.Get() : f.upload.Get();
++        uint8_t* map = f.chunk ? f.more[f.chunk - 1].map : f.map;
++        return {res, o, map + o, res->GetGPUVirtualAddress() + o};
+     }
+     // too big for the ring: a buffer of its own, released with the frame
+     g_perf.overflow++;
+@@ -1587,6 +1644,72 @@ void D3D12Backend::ReleasePackTextures() {
      pack_textures_.clear();
  }
  
@@ -594,7 +660,7 @@ index 7945608..f3da2a5 100644
  ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTextures& stages) {
      TexInfo& info = stages.info[stage];
      D3D12_SHADER_RESOURCE_VIEW_DESC& sv = stages.sv[stage];
-@@ -1595,6 +1686,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1595,6 +1718,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      stages.rt[stage] = false;
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
@@ -602,7 +668,7 @@ index 7945608..f3da2a5 100644
      sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
      sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
      sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-@@ -1610,7 +1702,34 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1610,7 +1734,34 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      bool box = true;
      if (ext_) ext_->Sample(d.data, fi.depth, stage, alt, stages.k[stage], box);
      auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height) | alt);
@@ -638,7 +704,19 @@ index 7945608..f3da2a5 100644
          return BindTargetTexture(s, stage, d, tit->second, box, stages);
      }
      return BindGuestTexture(s, stage, d, fi, stages);
-@@ -2241,18 +2360,101 @@ void D3D12Backend::ResizeSwap() {
+@@ -1980,8 +2131,9 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+     if (ext_) ext_->BeginDraw(s);
+     Assembled& a = asm_;
+     if (!AssembleDraw(s, prim, start, count, indices, a)) return;
+-    // past the ring every upload is a buffer of its own: seconds lost on a frame that draws a whole level once
+-    if (CurrentFrame().used > kUploadSize - kUploadReserve) Submit(true);
++    // past the last chunk every upload is a buffer of its own: seconds lost on a frame that draws a whole level once
++    if (const Frame& f = CurrentFrame(); f.chunk + 1 >= kUploadChunks && f.used > kUploadSize - kUploadReserve)
++        Submit(true);
+     if (!BindTargets(s)) return;
+     if (ext_ && ext_->Bound(*this, s, bound_rt_, bound_ds_, a.pretransformed) && !BindTargets(s)) return;
+ 
+@@ -2241,18 +2393,101 @@ void D3D12Backend::ResizeSwap() {
      GetClientRect(hwnd, &rc);
      uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
      uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
@@ -742,7 +820,7 @@ index 7945608..f3da2a5 100644
  void D3D12Backend::FinishCapture(const Surface& front) {
      CapStep(Surface{});
      if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
-@@ -2262,6 +2464,12 @@ void D3D12Backend::FinishCapture(const Surface& front) {
+@@ -2262,6 +2497,12 @@ void D3D12Backend::FinishCapture(const Surface& front) {
          D3D12_RESOURCE_STATES st = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          CapSave({.res = t.res.Get(), .state = &st, .fmt = t.fmt, .w = t.w, .h = t.h}, name);
      }
@@ -755,7 +833,7 @@ index 7945608..f3da2a5 100644
      fclose(cap_.file);
      cap_.file = nullptr;
      cap_tex_.clear();
-@@ -2326,10 +2534,14 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
+@@ -2326,10 +2567,14 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
      D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
      float black[4] = {0, 0, 0, 1};
      cl_->ClearRenderTargetView(rh, black, 0, nullptr);
@@ -774,7 +852,15 @@ index 7945608..f3da2a5 100644
      Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
  }
  
-@@ -2663,6 +2875,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
+@@ -2359,6 +2604,7 @@ void D3D12Backend::ResetFrame() {
+     f.alloc->Reset();
+     f.garbage.clear();
+     f.used = 0;
++    f.chunk = 0;
+     f.srv = 0;
+     cl_->Reset(f.alloc.Get(), nullptr);
+     Begin();
+@@ -2663,6 +2909,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
  // the frame moves to another target: save the one it leaves
  void D3D12Backend::CapStep(const Surface& rt) {
      uint32_t d = rt.header ? mem::VirtualFromPhysical(rt.data) : 0;
@@ -862,6 +948,19 @@ index d06532d..e52d577 100644
          Surface rt = s.rt, zs = s.zs;
          rt.header = Header(rt.header);
          zs.header = Header(zs.header);
+diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
+index 2bd0667..893874f 100644
+--- a/runtime/gpu/shaders.cpp
++++ b/runtime/gpu/shaders.cpp
+@@ -443,7 +443,7 @@ std::string TexFetch(const PixelKey& k, int i) {
+         case 1: return t.shadow ? depth("0") : put(sample2(F("%s.xy / %s.w", q, q)));
+         case 2: return t.shadow ? depth(F("%s.z / %s.w", q, q)) : put(sample3(F("%s.xyz / %s.w", q, q)));
+         case 3: return put(sample3(tc + ".xyz"));
+-        case 4: return put(tc);
++        case 4: return put("saturate(" + tc + ")");  // the console clamps the coordinates to 0..1 as a colour
+         case 5:  // clip plane: a set compare_mode bit kills at >= 0, a clear one below 0
+             s = put("0");
+             for (int j = 0; j < 4; j++) s += F("if (%s.%c %s 0) discard;\n", q, "xyzw"[j], ((k.compare_mode >> (i * 4 + j)) & 1) ? ">=" : "<");
 diff --git a/runtime/gpu/state.h b/runtime/gpu/state.h
 index cb41514..ddc2952 100644
 --- a/runtime/gpu/state.h
@@ -1074,7 +1173,7 @@ index 163ea09..30e7296 100644
  
  // boot
 diff --git a/runtime/xdk/d3d8.cpp b/runtime/xdk/d3d8.cpp
-index 17f89c4..4c8c1e4 100644
+index 17f89c4..087f983 100644
 --- a/runtime/xdk/d3d8.cpp
 +++ b/runtime/xdk/d3d8.cpp
 @@ -104,6 +104,14 @@ bool InCode(uint32_t va);  // cpu/dispatch.cpp
@@ -1092,7 +1191,17 @@ index 17f89c4..4c8c1e4 100644
  
  namespace d3d {
  
-@@ -284,6 +292,10 @@ void SetFrameBuffers(const char* caller, uint32_t pp) {
+@@ -244,6 +252,9 @@ bool g_own_constants = false;  // D3DSCM_NORESERVEDCONSTANTS: c-38 and c-37 are
+ void UpdateViewportConstants() {
+     auto& v = g_state.viewport;
+     g_state.zscale = ZScale(g_state.zs);
++    // the device's own copy, which titles read for their viewport scale: a 16 bit shadow buffer has another than the
++    // 24 bit depth buffer, and depths scaled for the wrong one all land on the far plane
++    if (kDevZScale != xdk::kUnknown) std::memcpy(HostPtr(kDevice + kDevZScale), &g_state.zscale, 4);
+     float hw = v.w * 0.5f, hh = v.h * 0.5f;
+     if (!g_own_constants) {
+         g_state.vsc[58] = {hw, -hh, (v.max_z - v.min_z) * g_state.zscale, 0};
+@@ -284,6 +295,10 @@ void SetFrameBuffers(const char* caller, uint32_t pp) {
      g_ms_y = std::max<uint32_t>(ms & 0xF, 1);
      LOGI("d3d: %s %ux%u format %X buffers %u depth %u format %X interval %X flags %X", caller, w, h, fmt, count,
           auto_depth, depth_fmt, interval, R32(pp + 0x28));
@@ -1103,7 +1212,7 @@ index 17f89c4..4c8c1e4 100644
      uint32_t color_fmt = gpu::LinearColorFormat(fmt);
      uint32_t zf = auto_depth ? gpu::LinearDepthFormat(depth_fmt) : 0;
      // surfaces of the same shape are kept: a title wraps their memory in textures of its own across a Reset
-@@ -1210,8 +1222,47 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
+@@ -1210,8 +1225,47 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
  
  // drawing
  
@@ -1151,7 +1260,7 @@ index 17f89c4..4c8c1e4 100644
      Walk(Dev(kDevPush));  // a visibility test begun since the last draw counts this one
      SyncDeferred();
      if (g_backend) g_backend->Draw(g_state, a[0], a[1], a[2], nullptr);
-@@ -1220,6 +1271,7 @@ HLE_STDCALL(D3DDevice_DrawVertices, 3) {
+@@ -1220,6 +1274,7 @@ HLE_STDCALL(D3DDevice_DrawVertices, 3) {
  
  HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1159,7 +1268,7 @@ index 17f89c4..4c8c1e4 100644
      Walk(Dev(kDevPush));
      SyncDeferred();
      const uint8_t* indices = a[2] ? static_cast<const uint8_t*>(HostPtr(a[2])) : nullptr;
-@@ -1261,9 +1313,12 @@ void DrawUp(uint32_t prim, uint32_t count, const void* vertices, uint32_t stride
+@@ -1261,9 +1316,12 @@ void DrawUp(uint32_t prim, uint32_t count, const void* vertices, uint32_t stride
      // indexed: count is of indices, the ring takes the vertices up to the highest one
      uint32_t used = indices ? *std::max_element(indices, indices + count) + 1u : count;
      auto stream = g_state.streams[0];
@@ -1172,7 +1281,7 @@ index 17f89c4..4c8c1e4 100644
  }
  
  // bytes per vertex of the bound format: stream 0 of the FVF or of the shader's declaration
-@@ -1305,7 +1360,30 @@ void EndPrimitive() {
+@@ -1305,7 +1363,30 @@ void EndPrimitive() {
      uint32_t prim = g_im_prim, count = uint32_t(g_im_vertices.size() / 64), handle = g_state.vs_handle;
      g_im_prim = 0;
      if (!prim || !count) return;
@@ -1204,7 +1313,7 @@ index 17f89c4..4c8c1e4 100644
      auto bound = g_state.vs, from = handle & 1 ? bound : nullptr;
      Made& m = made[{from.get(), g_im_mask}];
      if (!m.vs) {
-@@ -1410,6 +1488,18 @@ void Walk(uint32_t end) {
+@@ -1410,6 +1491,18 @@ void Walk(uint32_t end) {
      for (uint32_t p = g_walk; p + 4 <= end;) {
          // count in bits 18 to 28, bit 30 keeps the method for every value
          uint32_t head = R32(p), method = head & 0x1FFC, n = (head >> 18) & 0x7FF;

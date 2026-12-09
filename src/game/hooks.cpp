@@ -116,11 +116,13 @@ X86_FUNC(sub_000316F0) {
         name[i] = char(std::toupper(static_cast<unsigned char>(c)));
     }
     bool intro = std::strstr(name, "UBISOFT.BIK") || std::strstr(name, "UBIMTL.BIK") || std::strstr(name, "LOGORP.BIK");
+    // the long story movie a new game opens with has a setting of its own (skip_opening_cinematic)
+    if (std::strstr(name, "CINE0100.BIK")) intro = true, keep = !menu::Opt().skip_opening;
     // testing: POPWW_SKIP_MOVIES drops every movie, the story's too
     static const bool all = std::getenv("POPWW_SKIP_MOVIES") != nullptr;
     if (all) intro = true, keep = false;
     if (intro && !keep) {
-        LOGI("game: intro movie %s skipped", name);
+        LOGI("game: movie %s skipped", name);
         ctx.eax = 1;
         ctx.esp += 4;  // ret, the caller pops its arguments
         return;

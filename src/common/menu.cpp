@@ -230,6 +230,7 @@ void DrawPanel(double fps) {
         other |= DrawGraphics(s);
         Heading("Game");
         other |= ImGui::Checkbox("Skip intro videos", &Opt().skip_intros);
+        other |= ImGui::Checkbox("Skip the opening cinematic", &Opt().skip_opening);
         ImGui::PopItemWidth();
         if (display || other) app::Save();
         if (display) app::ApplyDisplay();

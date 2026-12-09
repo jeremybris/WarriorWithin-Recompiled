@@ -6,6 +6,7 @@ namespace menu {
 // settings of this port kept in the settings file beside the runtime's own
 struct Options {
     bool skip_intros = true;  // drop the three logo movies at boot
+    bool skip_opening = true;  // drop the story movie a new game opens with (CINE0100.BIK)
 };
 Options& Opt();
 

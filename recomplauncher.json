@@ -149,6 +149,15 @@
       "defaults": { "skip_intros": "true" }
     },
     {
+      "id": "skip_opening", "label": "Skip the opening cinematic", "group": "Game",
+      "help": "Leaves out the long story video a new game opens with.",
+      "choices": [
+        { "label": "On", "set": { "skip_opening_cinematic": "true" } },
+        { "label": "Off", "set": { "skip_opening_cinematic": "false" } }
+      ],
+      "defaults": { "skip_opening_cinematic": "true" }
+    },
+    {
       "id": "audio_output", "label": "Audio output", "group": "Game",
       "help": "Automatic follows your Windows speaker setup.",
       "choices": [
