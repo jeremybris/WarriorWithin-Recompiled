@@ -1,0 +1,163 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Prince of Persia: Warrior Within",
+  "repo": "jeremybris/WarriorWithin-Recompiled",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your copy of Prince of Persia: Warrior Within for the original Xbox (USA, Europe): its disc image (.iso), or its folder with default.xbe.",
+      "help": "A disc image in the Xbox's own format (XISO), or the files extracted from it.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }, { "type": "folder" }],
+      "check": { "file": "default.xbe", "xdvdfs": "default.xbe" }
+    }
+  ],
+  "start": {
+    "program": ["PoPWW.exe"],
+    "args": ["--game={input:game}"]
+  },
+  "prepare": {
+    "program": ["PoPWW.exe"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Building the game's code for your PC from your copy",
+    "done": ["{data}/PoPWW.dll", "{data}/PoPWW_built.txt"]
+  },
+  "saves": ["{data}/hdd/E/UDATA", "{data}/hdd/E/TDATA"],
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d12": "11_0" } }
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{data}/settings.toml" }]
+    }
+  ],
+  "folders": {
+    "logs": [{ "path": "{data}/logs" }],
+    "mods": [{ "path": "{data}/textures/replacement" }]
+  },
+  "actions": [
+    { "id": "mods", "label": "Open Mods Folder", "help": "Replacement textures go here.", "open": "mods" },
+    { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
+  ],
+  "exit_codes": {
+    "0": "ok",
+    "1": "The game could not start: it couldn't find your copy, or its code isn't built. Pick your copy again on the game's page."
+  },
+  "settings": [
+    {
+      "id": "display_mode", "label": "Display mode", "group": "Display",
+      "help": "Fullscreen gives the game the screen to itself. Borderless fills the screen and switches apps quickly. Window uses Resolution as its size.",
+      "choices": [
+        { "label": "Borderless", "set": { "display_mode": "'borderless'" } },
+        { "label": "Fullscreen", "set": { "display_mode": "'fullscreen'" } },
+        { "label": "Window", "set": { "display_mode": "'windowed'" } }
+      ],
+      "defaults": { "display_mode": "'borderless'" }
+    },
+    {
+      "id": "resolution", "label": "Resolution", "group": "Display",
+      "help": "The size of the game's window, or of the screen mode in Fullscreen. Desktop uses your screen's own.",
+      "choices": [
+        { "label": "Desktop", "set": { "width": "0", "height": "0" } },
+        { "label": "1280 x 720", "set": { "width": "1280", "height": "720" } },
+        { "label": "1920 x 1080", "set": { "width": "1920", "height": "1080" } },
+        { "label": "2560 x 1440", "set": { "width": "2560", "height": "1440" } },
+        { "label": "3840 x 2160", "set": { "width": "3840", "height": "2160" } }
+      ],
+      "defaults": { "width": "0", "height": "0" }
+    },
+    {
+      "id": "widescreen", "label": "Widescreen", "group": "Display",
+      "help": "Automatic shows the game in 16:9 on a wide screen and in 4:3 otherwise.",
+      "choices": [
+        { "label": "Automatic", "set": { "aspect": "0" } },
+        { "label": "Off (4:3)", "set": { "aspect": "1" } },
+        { "label": "On (16:9)", "set": { "aspect": "2" } }
+      ],
+      "defaults": { "aspect": "0" }
+    },
+    {
+      "id": "hdr", "label": "HDR", "group": "HDR",
+      "help": "HDR10 output. Needs the Direct3D 12 renderer and HDR turned on for your display in Windows.",
+      "choices": [
+        { "label": "Off", "set": { "hdr": "false" } },
+        { "label": "On", "set": { "hdr": "true" } }
+      ],
+      "defaults": { "hdr": "false" }
+    },
+    {
+      "id": "hdr_paper_white", "label": "Paper white", "group": "HDR",
+      "help": "How bright ordinary white is, in nits.",
+      "slider": { "key": "hdr_paper_white", "min": 80, "max": 500, "step": 10, "format": "%.0f" },
+      "defaults": { "hdr_paper_white": "200" },
+      "when": { "hdr": "true" }
+    },
+    {
+      "id": "hdr_peak_brightness", "label": "Peak brightness", "group": "HDR",
+      "help": "How bright the brightest highlights get, in nits. Match your display's peak.",
+      "slider": { "key": "hdr_peak_brightness", "min": 400, "max": 4000, "step": 50, "format": "%.0f" },
+      "defaults": { "hdr_peak_brightness": "1000" },
+      "when": { "hdr": "true" }
+    },
+    {
+      "id": "render_scale", "label": "Render scale", "group": "Graphics",
+      "help": "What the game draws at, as a percentage of the output's height. Above 100% is sharper and needs a faster graphics card.",
+      "slider": { "key": "render_percent", "min": 50, "max": 200, "step": 25, "format": "%.0f" },
+      "defaults": { "render_percent": "100" }
+    },
+    {
+      "id": "vsync", "label": "Vertical sync", "group": "Graphics",
+      "help": "Shows whole frames only, without tearing.",
+      "choices": [
+        { "label": "On", "set": { "vsync": "true" } },
+        { "label": "Off", "set": { "vsync": "false" } }
+      ],
+      "defaults": { "vsync": "true" }
+    },
+    {
+      "id": "fps_cap", "label": "Frame rate cap", "group": "Graphics",
+      "help": "The game runs at 30 fps, as on the console, and its speed is tied to that: a higher cap changes nothing.",
+      "choices": [
+        { "label": "60 fps", "set": { "fps_cap": "60" } },
+        { "label": "30 fps", "set": { "fps_cap": "30" } },
+        { "label": "Monitor refresh rate", "set": { "fps_cap": "1" } },
+        { "label": "Unlimited", "set": { "fps_cap": "0" } }
+      ],
+      "defaults": { "fps_cap": "60" }
+    },
+    {
+      "id": "anisotropic_filtering", "label": "Anisotropic filtering", "group": "Graphics",
+      "help": "Keeps textures sharp at a distance and at steep angles.",
+      "choices": [
+        { "label": "As the game asks", "set": { "anisotropic_filtering": "0" } },
+        { "label": "2x", "set": { "anisotropic_filtering": "2" } },
+        { "label": "4x", "set": { "anisotropic_filtering": "4" } },
+        { "label": "8x", "set": { "anisotropic_filtering": "8" } },
+        { "label": "16x", "set": { "anisotropic_filtering": "16" } }
+      ],
+      "defaults": { "anisotropic_filtering": "0" }
+    },
+    {
+      "id": "skip_intros", "label": "Skip intro videos", "group": "Game",
+      "help": "Leaves out the logo videos when the game starts.",
+      "choices": [
+        { "label": "On", "set": { "skip_intros": "true" } },
+        { "label": "Off", "set": { "skip_intros": "false" } }
+      ],
+      "defaults": { "skip_intros": "true" }
+    },
+    {
+      "id": "audio_output", "label": "Audio output", "group": "Game",
+      "help": "Automatic follows your Windows speaker setup.",
+      "choices": [
+        { "label": "Automatic", "set": { "audio_output": "0" } },
+        { "label": "Stereo", "set": { "audio_output": "1" } },
+        { "label": "Surround", "set": { "audio_output": "2" } },
+        { "label": "Mono", "set": { "audio_output": "3" } }
+      ],
+      "defaults": { "audio_output": "0" }
+    }
+  ]
+}
