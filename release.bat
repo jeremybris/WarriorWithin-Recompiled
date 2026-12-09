@@ -6,6 +6,10 @@ rem release.bat [version]: the zip is named for what it is, WarriorWithin-Recomp
 set "VERSION=%~1"
 if "%VERSION%"=="" set "VERSION=0.1.0"
 set "ZIP=WarriorWithin-Recompiled-v%VERSION%-Windows-x64.zip"
+rem 7-Zip from the PATH, else from where its installer puts it
+set "SEVENZIP=7z"
+where 7z >nul 2>nul || set "SEVENZIP=%ProgramFiles%\7-Zip\7z.exe"
+"%SEVENZIP%" >nul 2>nul || (echo 7-Zip not found: install it from https://www.7-zip.org & exit /b 1)
 rem the Visual C++ runtime beside the executable, so a fresh Windows install needs nothing more
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -property installationPath`) do set "VSDIR=%%i"
@@ -27,4 +31,4 @@ for %%f in (msvcp140 vcruntime140) do copy /y "%VCRUNTIME%\%%f.dll" "%OUT%\compi
 rem the compiler folder without its work folder: no game code goes in the zip, the first start builds it
 rem recomplauncher.json at the top of the zip tells RecompLauncher how to set the game up and start it; no settings
 rem file goes in, a release would overwrite the player's
-7z a "%ZIP%" ".\%OUT%\%GAME_EXE%.exe" .\recomplauncher.json".\%OUT%\release\assets" ".\%OUT%\compiler" ".\%OUT%\dxcompiler.dll" ".\%OUT%\dxil.dll" .\README.md "%SDK%\THIRD_PARTY.txt" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work
+"%SEVENZIP%" a "%ZIP%" ".\%OUT%\%GAME_EXE%.exe" .\recomplauncher.json ".\%OUT%\release\assets" ".\%OUT%\compiler" ".\%OUT%\dxcompiler.dll" ".\%OUT%\dxil.dll" .\README.md "%SDK%\THIRD_PARTY.txt" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work
