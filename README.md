@@ -23,6 +23,8 @@ languages other than English have had little or no testing.
 - **Display** - fullscreen, borderless or windowed at any resolution, with widescreen (16:9) support.
 - **HDR** - HDR10 output with paper white and peak brightness sliders (Direct3D 12, with Windows HDR on).
 - **Graphics** - render scale, vertical sync, frame rate cap and anisotropic filtering.
+- **No compile stutter** - compiled shaders and the list of pipelines are kept in `cache`, so only the first run
+  makes them, in the background. `async_shaders = false` in `settings.toml` makes draws wait for them instead.
 - **Exit Game** - an entry added to the main menu and the pause menu that closes the game.
 - **Skip intro videos**.
 - **Keyboard controls** alongside controllers.
