@@ -153,6 +153,15 @@
       "defaults": { "bloom": "2" }
     },
     {
+      "id": "soft_focus", "label": "Soft focus", "group": "Graphics",
+      "help": "The game lays a blurred copy of the picture over itself, for a soft, hazy look. Off leaves the picture sharp.",
+      "choices": [
+        { "label": "On", "set": { "soft_focus": "true" } },
+        { "label": "Off", "set": { "soft_focus": "false" } }
+      ],
+      "defaults": { "soft_focus": "true" }
+    },
+    {
       "id": "skip_intros", "label": "Skip intro videos", "group": "Game",
       "help": "Leaves out the logo videos when the game starts.",
       "choices": [

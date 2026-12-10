@@ -234,6 +234,8 @@ void DrawPanel(double fps) {
         other |= Choice("Bloom", bloom::g_level, kBloomNames, 4);
         ImGui::TextColored(kDim, "The glow around fire and bright things: at the console's resolution,");
         ImGui::TextColored(kDim, "or at twice (High) and four times (Very High) that");
+        other |= ImGui::Checkbox("Soft focus", &bloom::g_soft_focus);
+        ImGui::TextColored(kDim, "A blurred copy of the picture laid over it, for a hazy look. Off: sharp");
         Heading("Game");
         other |= ImGui::Checkbox("Skip intro videos", &Opt().skip_intros);
         other |= ImGui::Checkbox("Skip the opening cinematic", &Opt().skip_opening);

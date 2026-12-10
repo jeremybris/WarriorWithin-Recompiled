@@ -1,4 +1,5 @@
-// The bloom option (bloom in the settings file: 0 off, 1 original, 2 high, 3 very high).
+// The bloom option (bloom in the settings file: 0 off, 1 original, 2 high, 3 very high) and the soft focus option
+// (soft_focus).
 //
 // The game's bloom, each frame after the scene is drawn (640x480, target S):
 //   S is halved six times, 320x240 down to 10x7, and the four smallest sizes are blurred. Every one of those
@@ -11,6 +12,9 @@
 //   original   the atlas at the console's size, whatever the render resolution
 //   high       twice the console's size
 //   very_high  four times
+// A second effect follows the bloom, a soft focus: S is halved to 320x240, 160x120 and 80x60 in targets of their own,
+// blurred, and the 160x120 picture is blended over S by alpha (SRC_ALPHA, INV_SRC_ALPHA), for a hazy look.
+// soft_focus = false leaves that last draw out and the picture stays sharp.
 // Nothing here knows the atlas's address: it is the 640 wide target, without a depth buffer, that the game draws
 // into with screen space quads carrying four sets of texture coordinates (the blur's taps).
 // (Direct3D 12 only, like every gpu::Extension.)
@@ -25,6 +29,7 @@
 
 namespace bloom {
 uint32_t g_level = 2;
+bool g_soft_focus = true;
 
 namespace {
 
@@ -40,6 +45,18 @@ bool SizeOf(uint32_t texture, uint32_t w, uint32_t h) {
     return texture && gpu::Describe(texture, d) && d.width == w && d.height == h;
 }
 
+// the soft focus over the scene: a small blurred picture of it, blended by alpha
+bool SoftFocus(const gpu::State& s) {
+    if (s.zs.header || !FourTapQuad(s) || !s.textures[0]) return false;
+    if (!s.simple[0x304 / 4] || s.simple[0x344 / 4] != 0x302 || s.simple[0x348 / 4] != 0x303) return false;
+    uint32_t w = 0, h = 0;
+    gpu::SurfaceSize(s.rt, w, h);
+    if (w != 640 || h != 480) return false;
+    gpu::TextureDesc d{};
+    if (!gpu::Describe(s.textures[0], d) || !d.linear) return false;
+    return (d.width == 320 && d.height == 240) || (d.width == 160 && d.height == 120) || (d.width == 80 && d.height == 60);
+}
+
 enum class Kind { Other, Chain, Add };
 
 class Bloom : public gpu::Extension {
@@ -52,6 +69,11 @@ public:
         return changed;
     }
     bool SkipDraw(const gpu::State& s) override {
+        if (SoftFocus(s)) {
+            LOG_FIRST(1, "soft focus: found the draw that lays it over the scene");
+            kind_ = Kind::Other;
+            return !g_soft_focus;
+        }
         kind_ = Classify(s);
         if (kind_ == Kind::Other || g_level) return false;
         kind_ = Kind::Other;  // no EndDraw follows

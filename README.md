@@ -26,6 +26,7 @@ languages other than English have had little or no testing.
 - **Graphics** - render scale, vertical sync, frame rate cap and anisotropic filtering.
 - **Bloom** - Off, Original (the console's resolution), High (twice that, the default) or Very High (four times).
   Direct3D 12 only.
+- **Soft focus** - on or off: the blurred copy of the picture the game lays over itself. Direct3D 12 only.
 - **No compile stutter** - compiled shaders and the list of pipelines are kept in `cache`, so only the first run
   makes them, in the background. `async_shaders = false` in `settings.toml` makes draws wait for them instead.
 - **Exit Game** - an entry added to the main menu and the pause menu that closes the game.

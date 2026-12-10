@@ -15,7 +15,8 @@ const app::GameInfo app::kGame = {
     .images = {{"default.xbe", "PoPWW"}}, // each recompiled xbe and its exe, for title launches
     .options = {{"skip_intros", &menu::Opt().skip_intros, nullptr},
                 {"skip_opening_cinematic", &menu::Opt().skip_opening, nullptr},
-                {"bloom", nullptr, &bloom::g_level}},  // game settings kept in the settings file
+                {"bloom", nullptr, &bloom::g_level},
+                {"soft_focus", &bloom::g_soft_focus, nullptr}},  // game settings kept in the settings file
     .load = nullptr,                      // reads more from the settings file's toml::table
     .save = nullptr,                      // writes more into it
     .init = bloom::Init,                   // after the settings load, before the window and boot
