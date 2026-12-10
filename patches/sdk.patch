@@ -503,7 +503,7 @@ index 0186e49..737812d 100644
  
  constexpr uint32_t kQuadVertices = 6;  // a quad drawn as two triangles
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 7945608..8db9fe4 100644
+index 7945608..74892ad 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
 @@ -17,11 +17,15 @@
@@ -567,6 +567,15 @@ index 7945608..8db9fe4 100644
      // Blit's pipeline
      ID3D12PipelineState* EnsureBlitPipeline(DXGI_FORMAT rtv, bool over = false);
      D3D12_GRAPHICS_PIPELINE_STATE_DESC FullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps, DXGI_FORMAT rtv) const;
+@@ -343,7 +360,7 @@ private:
+     void ResizeSwap();
+     void UploadGammaRamp();
+     void DrawFrame(Target* t, uint32_t bi);
+-    void BlitFrame(Target& t);
++    void BlitFrame(Target& t, D3D12_CPU_DESCRIPTOR_HANDLE rh);
+     void RenderUi();
+     void ReleaseOldTextures();
+     void ResetFrame();
 @@ -380,8 +397,27 @@ private:
      uint64_t SizedTargetKey(uint32_t data, bool depth, uint32_t gw, uint32_t gh) const;
      bool TargetStale(uint32_t data) const;
@@ -1334,7 +1343,7 @@ index 7945608..8db9fe4 100644
 +    cl_->ClearRenderTargetView(fh, black, 0, nullptr);
 +    cl_->OMSetRenderTargets(1, &fh, FALSE, nullptr);
 +    bound_rt_ = bound_ds_ = nullptr;
-+    if (t) BlitFrame(*t);
++    if (t) BlitFrame(*t, fh);
 +    // the panel alone, its colours times its cover: the pass lays it over the expanded frame at the paper white
 +    Transition(hdr_ui_.res.Get(), hdr_ui_.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
 +    cl_->ClearRenderTargetView(uh, clear, 0, nullptr);
@@ -1368,7 +1377,39 @@ index 7945608..8db9fe4 100644
      fclose(cap_.file);
      cap_.file = nullptr;
      cap_tex_.clear();
-@@ -2326,10 +2917,14 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
+@@ -2290,7 +2881,7 @@ void D3D12Backend::UploadGammaRamp() {
+     cl_->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
+ }
+ 
+-void D3D12Backend::BlitFrame(Target& t) {
++void D3D12Backend::BlitFrame(Target& t, D3D12_CPU_DESCRIPTOR_HANDLE rh) {
+     // 16:9 when the console reports a widescreen display, else 4:3
+     bool wide = app::Widescreen();
+     float aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
+@@ -2299,13 +2890,20 @@ void D3D12Backend::BlitFrame(Target& t) {
+     float vw = std::min(w, h * aspect);
+     float vh = vw / aspect;
+     float uv[4] = {0, 0, 1, 1};
++    Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    ID3D12Resource* src = t.res.Get();
++    DXGI_FORMAT fmt = t.fmt;
++    if (ext_) {
++        if (ID3D12Resource* other = ext_->Frame(*this, src, fmt)) src = other;
++        cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);  // its passes drew elsewhere
++        bound_rt_ = bound_ds_ = nullptr;
++    }
+     D3D12_VIEWPORT vp{(w - vw) / 2, (h - vh) / 2, vw, vh, 0, 1};
+     D3D12_RECT scissor{0, 0, LONG(bb_w_), LONG(bb_h_)};
+     cl_->RSSetViewports(1, &vp);
+     cl_->RSSetScissorRects(1, &scissor);
+     binds_ = {};
+-    Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+-    Blit(t.res.Get(), t.fmt, uv, {.gamma = gamma_});
++    Blit(src, fmt, uv, {.gamma = gamma_});
+ }
+ 
+ void D3D12Backend::RenderUi() {
+@@ -2326,10 +2924,14 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
      D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
      float black[4] = {0, 0, 0, 1};
      cl_->ClearRenderTargetView(rh, black, 0, nullptr);
@@ -1381,13 +1422,13 @@ index 7945608..8db9fe4 100644
 +    } else {
 +        cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
 +        bound_rt_ = bound_ds_ = nullptr;
-+        if (t) BlitFrame(*t);
++        if (t) BlitFrame(*t, rh);
 +        RenderUi();
 +    }
      Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
  }
  
-@@ -2359,6 +2954,7 @@ void D3D12Backend::ResetFrame() {
+@@ -2359,6 +2961,7 @@ void D3D12Backend::ResetFrame() {
      f.alloc->Reset();
      f.garbage.clear();
      f.used = 0;
@@ -1395,7 +1436,7 @@ index 7945608..8db9fe4 100644
      f.srv = 0;
      cl_->Reset(f.alloc.Get(), nullptr);
      Begin();
-@@ -2423,6 +3019,8 @@ void D3D12Backend::ApplySettings() {
+@@ -2423,6 +3026,8 @@ void D3D12Backend::ApplySettings() {
          Flush();
          for (auto& [key, tg] : targets_) (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
          targets_.clear();
@@ -1404,7 +1445,7 @@ index 7945608..8db9fe4 100644
          scale_ = want;
          if (ext_) ext_->Reset(*this);
          bound_rt_ = bound_ds_ = nullptr;
-@@ -2663,6 +3261,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
+@@ -2663,6 +3268,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
  // the frame moves to another target: save the one it leaves
  void D3D12Backend::CapStep(const Surface& rt) {
      uint32_t d = rt.header ? mem::VirtualFromPhysical(rt.data) : 0;
@@ -1428,7 +1469,7 @@ index 7945608..8db9fe4 100644
      auto it = targets_.find(TargetMapKey(cap_.rt, false));
      if (cap_.rt && it != targets_.end()) {
 diff --git a/runtime/gpu/ext.h b/runtime/gpu/ext.h
-index c813135..b3920af 100644
+index c813135..f76498b 100644
 --- a/runtime/gpu/ext.h
 +++ b/runtime/gpu/ext.h
 @@ -64,6 +64,8 @@ public:
@@ -1440,6 +1481,15 @@ index c813135..b3920af 100644
      virtual void BeginDraw(const State&) {}
      virtual void EndDraw() {}
      // targets bound for a draw; true binds them again
+@@ -77,6 +79,8 @@ public:
+                          uint32_t /*pitch*/, uint8_t& /*flags*/) {}
+     // a draw's constants: the vertex registers as uploaded, DrawConstants::ext; src_blend 1 without blending
+     virtual void Constants(float (*/*vsc*/)[4], float* /*ext*/, const Target* /*rt*/, uint32_t /*src_blend*/) {}
++    // the frame about to be shown, readable: another readable picture of it to show in its place, or null
++    virtual ID3D12Resource* Frame(Context&, ID3D12Resource* /*src*/, DXGI_FORMAT& /*fmt*/) { return nullptr; }
+     // a target with range other than 1 is read, copied or presented
+     virtual void Resolve(Context&, Target&) {}
+ };
 diff --git a/runtime/gpu/pass_hlsl.h b/runtime/gpu/pass_hlsl.h
 index 574d9ac..bcf0b80 100644
 --- a/runtime/gpu/pass_hlsl.h

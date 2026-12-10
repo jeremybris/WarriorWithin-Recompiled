@@ -162,6 +162,15 @@
       "defaults": { "soft_focus": "true" }
     },
     {
+      "id": "anti_aliasing", "label": "Anti-aliasing", "group": "Graphics",
+      "help": "SMAA smooths jagged edges over the finished picture, at very little cost. Direct3D 12 only.",
+      "choices": [
+        { "label": "Off", "set": { "anti_aliasing": "0" } },
+        { "label": "SMAA", "set": { "anti_aliasing": "1" } }
+      ],
+      "defaults": { "anti_aliasing": "0" }
+    },
+    {
       "id": "skip_intros", "label": "Skip intro videos", "group": "Game",
       "help": "Leaves out the logo videos when the game starts.",
       "choices": [

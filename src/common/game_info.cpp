@@ -1,5 +1,6 @@
 #include "app/app.h"
 #include "bloom.h"
+#include "smaa.h"
 #include "keyboard.h"
 #include "menu.h"
 
@@ -16,7 +17,8 @@ const app::GameInfo app::kGame = {
     .options = {{"skip_intros", &menu::Opt().skip_intros, nullptr},
                 {"skip_opening_cinematic", &menu::Opt().skip_opening, nullptr},
                 {"bloom", nullptr, &bloom::g_level},
-                {"soft_focus", &bloom::g_soft_focus, nullptr}},  // game settings kept in the settings file
+                {"soft_focus", &bloom::g_soft_focus, nullptr},
+                {"anti_aliasing", nullptr, &smaa::g_mode}},  // game settings kept in the settings file
     .load = nullptr,                      // reads more from the settings file's toml::table
     .save = nullptr,                      // writes more into it
     .init = bloom::Init,                   // after the settings load, before the window and boot

@@ -22,6 +22,7 @@
 #include <memory>
 
 #include "bloom.h"
+#include "smaa.h"
 #include "core/log.h"
 #include "gpu/backend_common.h"
 #include "gpu/ext.h"
@@ -98,6 +99,9 @@ public:
         if (a >= atlas_ && a < atlas_ + kAtlasBytes) key |= gpu::kKeyExtCopy;
     }
     void EndDraw() override { kind_ = Kind::Other; }
+    ID3D12Resource* Frame(gpu::Context& c, ID3D12Resource* src, DXGI_FORMAT& fmt) override {
+        return smaa::Frame(c, src, fmt);
+    }
 
 private:
     static constexpr uint32_t kAtlasBytes = 640 * 480 * 4;

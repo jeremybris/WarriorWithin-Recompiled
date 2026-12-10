@@ -17,6 +17,7 @@
 
 #include "app/app.h"
 #include "bloom.h"
+#include "smaa.h"
 #include "kernel/kernel.h"
 #include "xdk/d3d8.h"
 
@@ -236,6 +237,10 @@ void DrawPanel(double fps) {
         ImGui::TextColored(kDim, "or at twice (High) and four times (Very High) that");
         other |= ImGui::Checkbox("Soft focus", &bloom::g_soft_focus);
         ImGui::TextColored(kDim, "A blurred copy of the picture laid over it, for a hazy look. Off: sharp");
+        static const char* const kAaNames[] = {"Off", "SMAA"};
+        if (smaa::g_mode > 1) smaa::g_mode = 1;
+        other |= Choice("Anti-aliasing", smaa::g_mode, kAaNames, 2);
+        ImGui::TextColored(kDim, "SMAA smooths jagged edges over the finished picture, at very little cost");
         Heading("Game");
         other |= ImGui::Checkbox("Skip intro videos", &Opt().skip_intros);
         other |= ImGui::Checkbox("Skip the opening cinematic", &Opt().skip_opening);
