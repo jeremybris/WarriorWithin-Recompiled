@@ -29,6 +29,8 @@ languages other than English have had little or no testing.
 - **Soft focus** - on or off: the blurred copy of the picture the game lays over itself. Direct3D 12 only.
 - **Anti-aliasing** - Off or [SMAA](https://github.com/iryoku/smaa) (its source and licence: `third_party/smaa`),
   which smooths jagged edges over the finished picture. Direct3D 12 only.
+- **Console contrast** - on: shadows darkened as the console showed them; off (the default): the picture as the
+  game drew it.
 - **No compile stutter** - compiled shaders and the list of pipelines are kept in `cache`, so only the first run
   makes them, in the background. `async_shaders = false` in `settings.toml` makes draws wait for them instead.
 - **Exit Game** - an entry added to the main menu and the pause menu that closes the game.

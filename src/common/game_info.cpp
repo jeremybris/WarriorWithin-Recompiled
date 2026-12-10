@@ -1,10 +1,15 @@
 #include "app/app.h"
 #include "bloom.h"
 #include "smaa.h"
+#include "xdk/d3d8.h"
 #include "keyboard.h"
 #include "menu.h"
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
+// The game's gamma ramp (console contrast) is off unless the settings turn it on: it pushes dark tones down, level 16
+// to 7, which a television of the time lifted again and a monitor shows as black. Set before the settings load.
+static const bool kRampDefault = (d3d::g_title_ramp = false);
+
 const app::GameInfo app::kGame = {
     .title = L"Prince of Persia: Warrior Within",              // window and splash
     .short_title = L"Warrior Within",              // message boxes
@@ -18,7 +23,8 @@ const app::GameInfo app::kGame = {
                 {"skip_opening_cinematic", &menu::Opt().skip_opening, nullptr},
                 {"bloom", nullptr, &bloom::g_level},
                 {"soft_focus", &bloom::g_soft_focus, nullptr},
-                {"anti_aliasing", nullptr, &smaa::g_mode}},  // game settings kept in the settings file
+                {"anti_aliasing", nullptr, &smaa::g_mode},
+                {"console_contrast", &d3d::g_title_ramp, nullptr}},  // game settings kept in the settings file
     .load = nullptr,                      // reads more from the settings file's toml::table
     .save = nullptr,                      // writes more into it
     .init = bloom::Init,                   // after the settings load, before the window and boot

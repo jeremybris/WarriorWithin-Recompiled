@@ -18,6 +18,7 @@
 #include "app/app.h"
 #include "bloom.h"
 #include "smaa.h"
+#include "xdk/d3d8.h"
 #include "kernel/kernel.h"
 #include "xdk/d3d8.h"
 
@@ -241,6 +242,9 @@ void DrawPanel(double fps) {
         if (smaa::g_mode > 1) smaa::g_mode = 1;
         other |= Choice("Anti-aliasing", smaa::g_mode, kAaNames, 2);
         ImGui::TextColored(kDim, "SMAA smooths jagged edges over the finished picture, at very little cost");
+        other |= ImGui::Checkbox("Console contrast", &d3d::g_title_ramp);
+        ImGui::TextColored(kDim, "On: shadows darkened as the console showed them, which can hide dark things");
+        ImGui::TextColored(kDim, "Off: the picture as the game drew it");
         Heading("Game");
         other |= ImGui::Checkbox("Skip intro videos", &Opt().skip_intros);
         other |= ImGui::Checkbox("Skip the opening cinematic", &Opt().skip_opening);
