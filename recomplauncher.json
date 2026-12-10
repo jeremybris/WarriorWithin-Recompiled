@@ -142,6 +142,17 @@
       "defaults": { "anisotropic_filtering": "0" }
     },
     {
+      "id": "bloom", "label": "Bloom", "group": "Graphics",
+      "help": "The glow around fire and bright things. Original draws it at the console's resolution; High and Very High at twice and four times that.",
+      "choices": [
+        { "label": "Off", "set": { "bloom": "0" } },
+        { "label": "Original", "set": { "bloom": "1" } },
+        { "label": "High", "set": { "bloom": "2" } },
+        { "label": "Very High", "set": { "bloom": "3" } }
+      ],
+      "defaults": { "bloom": "2" }
+    },
+    {
       "id": "skip_intros", "label": "Skip intro videos", "group": "Game",
       "help": "Leaves out the logo videos when the game starts.",
       "choices": [

@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "bloom.h"
 #include "keyboard.h"
 #include "menu.h"
 
@@ -13,10 +14,11 @@ const app::GameInfo app::kGame = {
     .missing = L"Put the game in the assets folder: its disc image (.iso), or default.xbe with its folders beside it.",
     .images = {{"default.xbe", "PoPWW"}}, // each recompiled xbe and its exe, for title launches
     .options = {{"skip_intros", &menu::Opt().skip_intros, nullptr},
-                {"skip_opening_cinematic", &menu::Opt().skip_opening, nullptr}},  // game settings kept in the settings file
+                {"skip_opening_cinematic", &menu::Opt().skip_opening, nullptr},
+                {"bloom", nullptr, &bloom::g_level}},  // game settings kept in the settings file
     .load = nullptr,                      // reads more from the settings file's toml::table
     .save = nullptr,                      // writes more into it
-    .init = nullptr,                      // after the settings load, before the window and boot
+    .init = bloom::Init,                   // after the settings load, before the window and boot
     .loaded = nullptr,                    // image in memory, before its entry point runs
     .window = nullptr,                    // the game window is up
     .message = keyboard::Message,               // window messages first; true takes one

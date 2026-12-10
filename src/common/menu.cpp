@@ -16,6 +16,7 @@
 #include <imgui.h>
 
 #include "app/app.h"
+#include "bloom.h"
 #include "kernel/kernel.h"
 #include "xdk/d3d8.h"
 
@@ -228,6 +229,11 @@ void DrawPanel(double fps) {
         bool display = DrawDisplay(s);
         bool other = DrawHdr(s);
         other |= DrawGraphics(s);
+        static const char* const kBloomNames[] = {"Off", "Original", "High", "Very High"};
+        if (bloom::g_level > 3) bloom::g_level = 2;
+        other |= Choice("Bloom", bloom::g_level, kBloomNames, 4);
+        ImGui::TextColored(kDim, "The glow around fire and bright things: at the console's resolution,");
+        ImGui::TextColored(kDim, "or at twice (High) and four times (Very High) that");
         Heading("Game");
         other |= ImGui::Checkbox("Skip intro videos", &Opt().skip_intros);
         other |= ImGui::Checkbox("Skip the opening cinematic", &Opt().skip_opening);

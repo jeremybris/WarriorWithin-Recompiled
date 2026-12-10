@@ -475,10 +475,10 @@ index 88d8079..61aee71 100644
  
  // small draws: their inputs and constants; then ends the draw's line
 diff --git a/runtime/gpu/backend_common.h b/runtime/gpu/backend_common.h
-index 0186e49..4a16607 100644
+index 0186e49..737812d 100644
 --- a/runtime/gpu/backend_common.h
 +++ b/runtime/gpu/backend_common.h
-@@ -168,6 +168,10 @@ struct StageInfo {
+@@ -168,9 +168,15 @@ struct StageInfo {
      bool rt[4] = {};            // stage samples a render target
      float k[4] = {1, 1, 1, 1};  // Extension::Sample's k
      float wide[4] = {};         // host texels per console texel of a target read into a smaller one, 0 otherwise
@@ -489,7 +489,12 @@ index 0186e49..4a16607 100644
  };
  
  // a smaller depth surface's console size, above the address bits
-@@ -190,6 +194,7 @@ constexpr uint32_t kTexfLinear = 2;
++// a target key's bit for an extension's other copy of a surface (Extension::TargetKey, Extension::Sample)
++constexpr uint64_t kKeyExtCopy = 1ull << 33;
+ constexpr int kKeyWidthShift = 34;
+ constexpr int kKeyHeightShift = 48;
+ 
+@@ -190,6 +196,7 @@ constexpr uint32_t kTexfLinear = 2;
  constexpr uint32_t kTexfAnisotropic = 3;
  // D3DTADDRESS values the samplers test
  constexpr uint32_t kTaddressWrap = 1;
@@ -498,7 +503,7 @@ index 0186e49..4a16607 100644
  
  constexpr uint32_t kQuadVertices = 6;  // a quad drawn as two triangles
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 7945608..72e5ccd 100644
+index 7945608..8db9fe4 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
 @@ -17,11 +17,15 @@
@@ -1147,7 +1152,7 @@ index 7945608..72e5ccd 100644
      sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
      sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
      sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-@@ -1610,7 +2072,35 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1610,7 +2072,36 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      bool box = true;
      if (ext_) ext_->Sample(d.data, fi.depth, stage, alt, stages.k[stage], box);
      auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height) | alt);
@@ -1158,6 +1163,7 @@ index 7945608..72e5ccd 100644
 +        for (auto& entry : targets_) {
 +            Target& t = entry.second;
 +            if (t.depth || d.data < t.data || d.data >= t.data + t.bytes || d.pitch != GuestPitch(t.gw)) continue;
++            if ((entry.first ^ alt) & kKeyExtCopy) continue;  // the copy the extension picked
 +            if (d.data == t.data && d.width == t.gw && d.height == t.gh) break;
 +            uint32_t off = d.data - t.data;
 +            uint32_t x0 = (off % d.pitch) / 4, y0 = off / d.pitch;
@@ -1184,7 +1190,7 @@ index 7945608..72e5ccd 100644
          return BindTargetTexture(s, stage, d, tit->second, box, stages);
      }
      return BindGuestTexture(s, stage, d, fi, stages);
-@@ -1653,6 +2143,9 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
+@@ -1653,6 +2144,9 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
                                           : D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
          sd.ComparisonFunc = Cmp(s.rs[kRsShadowFunc]);
          sd.MaxAnisotropy = 0;
@@ -1194,7 +1200,7 @@ index 7945608..72e5ccd 100644
      }
      return sd;
  }
-@@ -1681,10 +2174,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
+@@ -1681,10 +2175,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
      if (vit != shader_src_.end()) {
          sh.vs_code = blobs_[vit->second].Get();
          sh.vh = vit->second;
@@ -1208,7 +1214,7 @@ index 7945608..72e5ccd 100644
      shader_src_[sh.vkey] = sh.vh;
  }
  
-@@ -1709,9 +2203,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
+@@ -1709,9 +2204,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
      if (pit != shader_src_.end()) {
          sh.ps_code = blobs_[pit->second].Get();
          sh.ph = pit->second;
@@ -1220,7 +1226,12 @@ index 7945608..72e5ccd 100644
      shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
  }
  
-@@ -1980,11 +2474,17 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -1976,15 +2471,22 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+     g_perf.draws++;
+     if (cap_.file) CapStep(s.rt);
+     if (DepthCopy(s)) return;
++    if (ext_ && ext_->SkipDraw(s)) return;
+     DrawEnd draw_end{ext_};
      if (ext_) ext_->BeginDraw(s);
      Assembled& a = asm_;
      if (!AssembleDraw(s, prim, start, count, indices, a)) return;
@@ -1240,7 +1251,7 @@ index 7945608..72e5ccd 100644
      // vertex shader
      DrawShaders sh = ClassifyShaders(s, a, count);
      if (sh.prog) EnsureProgramHash(s);
-@@ -2241,18 +2741,101 @@ void D3D12Backend::ResizeSwap() {
+@@ -2241,18 +2743,101 @@ void D3D12Backend::ResizeSwap() {
      GetClientRect(hwnd, &rc);
      uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
      uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
@@ -1344,7 +1355,7 @@ index 7945608..72e5ccd 100644
  void D3D12Backend::FinishCapture(const Surface& front) {
      CapStep(Surface{});
      if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
-@@ -2262,6 +2845,12 @@ void D3D12Backend::FinishCapture(const Surface& front) {
+@@ -2262,6 +2847,12 @@ void D3D12Backend::FinishCapture(const Surface& front) {
          D3D12_RESOURCE_STATES st = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          CapSave({.res = t.res.Get(), .state = &st, .fmt = t.fmt, .w = t.w, .h = t.h}, name);
      }
@@ -1357,7 +1368,7 @@ index 7945608..72e5ccd 100644
      fclose(cap_.file);
      cap_.file = nullptr;
      cap_tex_.clear();
-@@ -2326,10 +2915,14 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
+@@ -2326,10 +2917,14 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
      D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
      float black[4] = {0, 0, 0, 1};
      cl_->ClearRenderTargetView(rh, black, 0, nullptr);
@@ -1376,7 +1387,7 @@ index 7945608..72e5ccd 100644
      Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
  }
  
-@@ -2359,6 +2952,7 @@ void D3D12Backend::ResetFrame() {
+@@ -2359,6 +2954,7 @@ void D3D12Backend::ResetFrame() {
      f.alloc->Reset();
      f.garbage.clear();
      f.used = 0;
@@ -1384,7 +1395,7 @@ index 7945608..72e5ccd 100644
      f.srv = 0;
      cl_->Reset(f.alloc.Get(), nullptr);
      Begin();
-@@ -2423,6 +3017,8 @@ void D3D12Backend::ApplySettings() {
+@@ -2423,6 +3019,8 @@ void D3D12Backend::ApplySettings() {
          Flush();
          for (auto& [key, tg] : targets_) (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
          targets_.clear();
@@ -1393,7 +1404,7 @@ index 7945608..72e5ccd 100644
          scale_ = want;
          if (ext_) ext_->Reset(*this);
          bound_rt_ = bound_ds_ = nullptr;
-@@ -2663,6 +3259,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
+@@ -2663,6 +3261,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
  // the frame moves to another target: save the one it leaves
  void D3D12Backend::CapStep(const Surface& rt) {
      uint32_t d = rt.header ? mem::VirtualFromPhysical(rt.data) : 0;
@@ -1416,6 +1427,19 @@ index 7945608..72e5ccd 100644
      if (d == cap_.rt) return;
      auto it = targets_.find(TargetMapKey(cap_.rt, false));
      if (cap_.rt && it != targets_.end()) {
+diff --git a/runtime/gpu/ext.h b/runtime/gpu/ext.h
+index c813135..b3920af 100644
+--- a/runtime/gpu/ext.h
++++ b/runtime/gpu/ext.h
+@@ -64,6 +64,8 @@ public:
+     virtual bool TargetKey(const Surface&, bool /*depth*/, uint64_t& /*key*/) { return true; }
+     // a new target: scale from the render scale, fmt of a colour target
+     virtual void MakeTarget(const Surface&, bool /*depth*/, uint32_t /*gw*/, uint32_t /*gh*/, float& /*scale*/, DXGI_FORMAT& /*fmt*/) {}
++    // before anything else of a draw: true leaves the draw out
++    virtual bool SkipDraw(const State&) { return false; }
+     virtual void BeginDraw(const State&) {}
+     virtual void EndDraw() {}
+     // targets bound for a draw; true binds them again
 diff --git a/runtime/gpu/pass_hlsl.h b/runtime/gpu/pass_hlsl.h
 index 574d9ac..bcf0b80 100644
 --- a/runtime/gpu/pass_hlsl.h
