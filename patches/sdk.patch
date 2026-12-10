@@ -1896,3 +1896,18 @@ index 17f89c4..087f983 100644
          p += 4;
          if ((head & 0xA0030003) || n * 4 > end - p) break;  // anything but a method header
          for (uint32_t i = 0; i < n; i++, p += 4) {
+diff --git a/runtime/xdk/dsound.cpp b/runtime/xdk/dsound.cpp
+index e865d58..91cbb70 100644
+--- a/runtime/xdk/dsound.cpp
++++ b/runtime/xdk/dsound.cpp
+@@ -1252,6 +1252,10 @@ BUFFER(GetStatus, 2) {
+ }
+ BUFFER(GetCurrentPosition, 3) {
+     uint32_t p = BytesOf(v, uint32_t(v.pos));
++    // the mixer wraps a looping buffer at the start of its next block: until then the position can sit at the loop
++    // end, which the hardware never reports. A title that fills the buffer by polling the cursors (Bink's sound
++    // output, a software music mixer) then misjudges what has played, at every loop
++    if (v.looping && v.loop_len && p >= v.loop_start + v.loop_len) p = v.loop_start + (p - v.loop_start) % v.loop_len;
+     if (a[1]) W32(a[1], p);
+     if (a[2]) W32(a[2], v.play_len ? (p + BytesOf(v, 64 * 4)) % v.play_len : 0);
+     return 0;
