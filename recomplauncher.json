@@ -9,7 +9,10 @@
       "label": "Your copy of Prince of Persia: Warrior Within for the original Xbox (USA, Europe): its disc image (.iso), or its folder with default.xbe.",
       "help": "A disc image in the Xbox's own format (XISO), or the files extracted from it.",
       "formats": [{ "type": "file", "extensions": ["iso"] }, { "type": "folder" }],
-      "check": { "file": "default.xbe", "xdvdfs": "default.xbe" }
+      "check": { "file": "default.xbe", "xdvdfs": "default.xbe" },
+      "dumps": [
+        { "name": "USA, Europe (trimmed XISO)", "size": 2950103040, "crc32": "09eee603" }
+      ]
     }
   ],
   "start": {
