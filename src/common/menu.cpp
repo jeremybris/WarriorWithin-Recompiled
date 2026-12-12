@@ -16,6 +16,7 @@
 #include <imgui.h>
 
 #include "app/app.h"
+#include "audio/audio.h"
 #include "bloom.h"
 #include "smaa.h"
 #include "xdk/d3d8.h"
@@ -204,6 +205,22 @@ bool DrawGraphics(app::Settings& s) {
     return changed;
 }
 
+// Every setting as a first run has it. The co-op address is no preference, and stays.
+void Defaults() {
+    app::Settings& s = app::Get();
+    std::string join_ip = std::move(s.join_ip);
+    s = app::Settings{};
+    s.join_ip = std::move(join_ip);
+    bloom::g_level = 2;
+    bloom::g_soft_focus = true;
+    smaa::g_mode = 0;
+    d3d::g_title_ramp = false;
+    audio::SetOutputMode(s.audio_output);
+    Opt() = Options{};
+    app::Save();
+    app::ApplyDisplay();
+}
+
 void DrawPanel(double fps) {
     ImGuiIO& io = ImGui::GetIO();
     float em = std::max(16.0f, io.DisplaySize.y / 36.0f);
@@ -255,7 +272,9 @@ void DrawPanel(double fps) {
         ImGui::Separator();
         if (ImGui::Button("Close")) g_open = false;
         ImGui::SameLine();
-        ImGui::TextColored(kDim, "F1 or BACK + START   Changes apply at once");
+        if (ImGui::Button("Default")) Defaults();
+        ImGui::SameLine();
+        ImGui::TextColored(kDim, "F1 or BACK + START  Applied at once");
     }
     ImGui::End();
     ImGui::PopStyleVar(4);

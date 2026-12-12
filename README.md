@@ -19,7 +19,8 @@ languages other than English have had little or no testing.
 
 ## Features
 
-- **Recomp settings panel** - F1, BACK + START, or the Recomp entry added to the game's own Options menu.
+- **Recomp settings panel** - F1, BACK + START, or the Recomp entry added to the game's own Options menu. Its Default
+  button puts every setting back to what a new install has.
 - **Display** - fullscreen, borderless or windowed at any resolution, with widescreen (16:9) support.
 - **HDR** - HDR10 output with paper white and peak brightness sliders (Direct3D 12, with Windows HDR on).
 - **High frame rates** - 60, 120, 144 fps or more instead of the console's 30.
