@@ -288,3 +288,10 @@ XPP_MemoryUnitType          = 0x5424C8
 [[switch]]
 at = 0x00481B78
 targets = [0x00481CFD, 0x00481B7F, 0x00481B9C, 0x00481BE8, 0x00481C23, 0x00481C2C, 0x00481C64, 0x00481D36]
+
+# Particle sprites change picture 30 times a second, not once a frame: see ParticlePictureHeld in src/game/hooks.cpp.
+# 0x39FAAC begins the block of sub_0039F5F0 that counts toward the next picture, 0x39FC09 follows it.
+[[hook]]
+at = 0x0039FAAC
+call = "ParticlePictureHeld"
+on_true = 0x0039FC09

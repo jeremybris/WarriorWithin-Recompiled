@@ -155,6 +155,24 @@ X86_FUNC(sub_00016D50) {
 // frame took: a whole number of frames a second (all that code can express), the rounding carried to the next frame.
 // With that the game no longer needs the console's 30 frames a second, so the runtime's hold on it is lifted and the
 // frame rate cap of the settings decides. POPWW_FIXED_STEP=1 leaves the console's step and pace.
+namespace {
+
+// true for the frame that begins a new 1/30 s of game time: every frame at the console's pace
+bool g_picture_tick = true;
+
+void StepPictureClock() {
+    static float time = 0;
+    float step;
+    std::memcpy(&step, HostPtr(0x84266C), 4);  // the step just set, in seconds
+    if (!(step > 0)) step = 0;
+    constexpr float kPicture = 1.0f / 30;
+    time += std::min(step, kPicture);
+    g_picture_tick = time >= kPicture - 1e-4f;
+    if (g_picture_tick) time = std::max(time - kPicture, 0.0f);
+}
+
+}  // namespace
+
 X86_EXTERN_FUNC(__imp__sub_000DA5F0);
 X86_FUNC(sub_000DA5F0) {
     static const bool fixed = std::getenv("POPWW_FIXED_STEP") != nullptr;
@@ -180,4 +198,12 @@ X86_FUNC(sub_000DA5F0) {
     LOG_FIRST(1, "game: the time step follows the frame time (first: 1/%.0f s)", rate);
     __imp__sub_000DA5F0(ctx, base);
     W32(0x945674, screen);
+    StepPictureClock();
 }
+
+// The particle update (sub_0039F5F0) moves each particle by the time that passed, but turns a sprite to the next
+// picture of its sheet by calls: a count per particle gains 120 a call, and at the emitter's delay the picture
+// changes, at once with no delay. That was 30 calls a second; here it is one a frame, and the flames of the ship
+// flickered through their pictures several times too fast. The hook sits at the head of that block (0x39FAAC) and
+// skips it (to 0x39FC09) except on the frames that begin a new 1/30 s of game time, where it runs as on the console.
+bool ParticlePictureHeld(X86Context&, uint8_t*) { return !g_picture_tick; }
