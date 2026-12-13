@@ -5448,6 +5448,16 @@ index e865d58..91cbb70 100644
      if (a[1]) W32(a[1], p);
      if (a[2]) W32(a[2], v.play_len ? (p + BytesOf(v, 64 * 4)) % v.play_len : 0);
      return 0;
+diff --git a/runtime/xdk/dsp_image.h b/runtime/xdk/dsp_image.h
+index 5c4ef5c..2445356 100644
+--- a/runtime/xdk/dsp_image.h
++++ b/runtime/xdk/dsp_image.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <cstddef>
+ #include <cstdint>
+ #include <vector>
+ 
 diff --git a/runtime/xdk/xnet.cpp b/runtime/xdk/xnet.cpp
 index 7b1c085..6afbae2 100644
 --- a/runtime/xdk/xnet.cpp
