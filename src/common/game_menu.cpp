@@ -116,9 +116,13 @@ bool AddButton(std::string& s, const Addition& a) {
 
 // guest memory read from host threads while the game runs: nothing may fault
 bool Mapped(uint32_t va) {
+#ifdef _WIN32
     MEMORY_BASIC_INFORMATION mbi{};
     return va >= 0x10000 && VirtualQuery(kernel::HostPtr(va), &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT &&
            !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+#else
+    return va >= 0x10000 && mem::IsCommitted(va);  // Linux: by the kernel's own record of the guest's pages
+#endif
 }
 uint32_t Read32(uint32_t va) {
     return Mapped(va) && Mapped(va + 3) ? *static_cast<const uint32_t*>(kernel::HostPtr(va)) : 0;

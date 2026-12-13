@@ -56,10 +56,7 @@ constexpr std::pair<ImGuiCol, ImVec4> kColors[] = {
 // every size the monitor offers, smallest first
 std::vector<app::Mode> Modes() {
     std::vector<app::Mode> modes;
-    DEVMODEW dm{};
-    dm.dmSize = sizeof(dm);
-    for (DWORD i = 0; EnumDisplaySettingsW(nullptr, i, &dm); i++) {
-        app::Mode m{dm.dmPelsWidth, dm.dmPelsHeight};
+    for (const app::Mode& m : app::DisplayModes()) {
         if (m.width < 640 || m.height < 480) continue;
         bool seen = std::any_of(modes.begin(), modes.end(),
                                 [&](const app::Mode& o) { return o.width == m.width && o.height == m.height; });
@@ -133,7 +130,7 @@ bool DrawDisplay(app::Settings& s) {
 }
 
 // HDR output, the brightness of the game's white and of its highlights
-bool DrawHdr(app::Settings& s) {
+[[maybe_unused]] bool DrawHdr(app::Settings& s) {
     bool changed = false;
     Heading("HDR");
     app::Hdr state = app::HdrState();
@@ -247,7 +244,12 @@ void DrawPanel(double fps) {
         ImGui::PushItemWidth(em * 14);
         app::Settings& s = app::Get();
         bool display = DrawDisplay(s);
+        // HDR output and the anti-aliasing pass are the Direct3D 12 renderer's: Linux, drawn by Vulkan, leaves them out
+#ifdef _WIN32
         bool other = DrawHdr(s);
+#else
+        bool other = false;
+#endif
         other |= DrawGraphics(s);
         static const char* const kBloomNames[] = {"Off", "Original", "High", "Very High"};
         if (bloom::g_level > 3) bloom::g_level = 2;
@@ -256,10 +258,12 @@ void DrawPanel(double fps) {
         ImGui::TextColored(kDim, "or at twice (High) and four times (Very High) that");
         other |= ImGui::Checkbox("Soft focus", &bloom::g_soft_focus);
         ImGui::TextColored(kDim, "A blurred copy of the picture laid over it, for a hazy look. Off: sharp");
+#ifdef _WIN32
         static const char* const kAaNames[] = {"Off", "SMAA"};
         if (smaa::g_mode > 1) smaa::g_mode = 1;
         other |= Choice("Anti-aliasing", smaa::g_mode, kAaNames, 2);
         ImGui::TextColored(kDim, "SMAA smooths jagged edges over the finished picture, at very little cost");
+#endif
         other |= ImGui::Checkbox("Console contrast", &d3d::g_title_ramp);
         ImGui::TextColored(kDim, "On: shadows darkened as the console showed them, which can hide dark things");
         ImGui::TextColored(kDim, "Off: the picture as the game drew it");
@@ -326,7 +330,7 @@ void DrawExitQuestion() {
         ImGui::TextUnformatted("Close the game and return to Windows?");
         ImGui::TextColored(kDim, "Progress since the last save is lost.");
         ImGui::Spacing();
-        if (ImGui::Button("Exit")) PostMessageW(static_cast<HWND>(app::Window()), WM_CLOSE, 0, 0);
+        if (ImGui::Button("Exit")) app::Quit();
         ImGui::SameLine();
         if (ImGui::Button("Cancel")) g_ask_exit = false;
         ImGui::SameLine();

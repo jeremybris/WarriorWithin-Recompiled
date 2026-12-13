@@ -1,8 +1,5 @@
 #include "watchdog.h"
 
-#define NOMINMAX
-#include <windows.h>
-
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -35,9 +32,8 @@ void Watch() {
         std::this_thread::sleep_for(std::chrono::seconds(1));
         const uint64_t frames = g_frames.load(std::memory_order_relaxed);
         const clock::time_point now = clock::now();
-        const HWND window = static_cast<HWND>(app::Window());
         // before the first frame the game code may still be building; a minimized window is shown no frames
-        if (frames != seen || !frames || (window && IsIconic(window))) {
+        if (frames != seen || !frames || app::Minimized()) {
             if (told && frames != seen)
                 LOGW("watchdog: frames again after %.0f s", std::chrono::duration<double>(now - last).count());
             if (frames != seen) told = false;

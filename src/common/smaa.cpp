@@ -8,6 +8,9 @@
 #include <string>
 
 #include "smaa.h"
+#ifndef _WIN32
+#include <dxguids/dxguids.h>  // the interface ids IID_PPV_ARGS asks for
+#endif
 #include "core/log.h"
 
 #include "../../third_party/smaa/AreaTex.h"

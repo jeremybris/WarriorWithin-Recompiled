@@ -103,7 +103,7 @@ void Pad(int port, input::Pad& p) {
     game_menu::Entry focus = menu::Open() ? game_menu::Entry::None : game_menu::Focused();
     bool entry = focus != game_menu::Entry::None;
     if (menu::AskingExit()) {
-        if (a && !a_down) PostMessageW(static_cast<HWND>(app::Window()), WM_CLOSE, 0, 0);
+        if (a && !a_down) app::Quit();
         if (b && !b_down) menu::AskExit(false);
     } else if (entry && a && !a_down) {
         if (focus == game_menu::Entry::Recomp) menu::Toggle();

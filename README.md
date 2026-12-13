@@ -1,7 +1,7 @@
 # Prince of Persia: Warrior Within - XBE Recomp
 
-An unofficial native PC port of the original Xbox version of Prince of Persia: Warrior Within, made by static
-recompilation with the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool.
+An unofficial native PC port, for Windows and Linux, of the original Xbox version of Prince of Persia: Warrior
+Within, made by static recompilation with the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool.
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
@@ -26,8 +26,7 @@ languages other than English have had little or no testing.
 - **High frame rates** - 60, 120, 144 fps or more instead of the console's 30.
 - **Graphics** - render scale, vertical sync, frame rate cap and anisotropic filtering.
 - **Bloom** - Off, Original (the console's resolution), High (twice that, the default) or Very High (four times).
-  Direct3D 12 only.
-- **Soft focus** - on or off: the blurred copy of the picture the game lays over itself. Direct3D 12 only.
+- **Soft focus** - on or off: the blurred copy of the picture the game lays over itself.
 - **Anti-aliasing** - Off or [SMAA](https://github.com/iryoku/smaa) (its source and licence: `third_party/smaa`),
   which smooths jagged edges over the finished picture. Direct3D 12 only.
 - **Console contrast** - on: shadows darkened as the console showed them; off (the default): the picture as the
@@ -62,13 +61,28 @@ real frame time, so the game plays at the same speed at any frame rate: the fram
 | Backspace or Tab | Back |
 | F1 | Recomp settings |
 
+## Linux
+
+The Linux build is a native program: an SDL window, the Vulkan renderer and SDL audio, on X11 or Wayland. It needs
+a 64-bit x86 PC, a graphics driver with Vulkan 1.3, and the `clang` compiler installed (`sudo apt install clang`,
+`sudo dnf install clang` or `sudo pacman -S clang`): as on Windows, the first start builds the game's code from
+your own copy, here into `PoPWW.so`, which takes a few minutes.
+
+Everything works as on Windows except what belongs to the Direct3D 12 renderer or to Windows itself: HDR output,
+SMAA anti-aliasing, the shader and pipeline cache, texture packs and texture dumps are not there yet. The settings
+panel leaves those out.
+
+It was developed and tested on Ubuntu under WSL with a software Vulkan driver; a run on a Linux PC with a real
+graphics card has not been done yet.
+
 ## Launchers and command line
 
 - `PoPWW.exe --game <path>` (or `--game=<path>`) starts the game from a copy anywhere on the PC: its disc image, or
   the folder holding `default.xbe`. Without it the game is looked for in the `assets` folder, as before.
 - `PoPWW.exe --prepare --game=<path>` builds the game's code without a window, printing `progress` lines, and exits.
-- Everything the game writes (settings, saves in `hdd`, logs, crash dumps, caches, the built `PoPWW.dll`) goes beside
-  the exe. When the `RECOMPLAUNCHER_DATA` environment variable names a folder, it all goes there instead.
+- On Linux the program is `PoPWW` and takes the same arguments.
+- Everything the game writes (settings, saves in `hdd`, logs, crash dumps, caches, the built `PoPWW.dll`, or
+  `PoPWW.so` on Linux) goes beside the exe. When the `RECOMPLAUNCHER_DATA` environment variable names a folder, it all goes there instead.
 - Each log begins with the release that wrote it. When the game shows no frame for 20 seconds, the log says so and
   lists where every game thread stopped, so a report of a freeze carries the place; F3 writes the same list on demand.
 - `recomplauncher.json` describes all of this to [RecompLauncher](https://recomplauncher.com). `release.bat` packs it
@@ -85,12 +99,18 @@ real frame time, so the game plays at the same speed at any frame rate: the fram
    port's changes to the SDK's runtime) and builds. The first build recompiles the game and takes a while.
    The exe is written to `out\build\release`.
 
+On Linux, with the game files in `assets` as above: install `clang`, `lld`, `cmake`, `ninja` and `git` plus the
+X11 and Wayland development packages SDL is built against (`build.sh` lists them for Debian, Fedora and Arch when
+something is missing), then run `./build.sh`. The program is written to `out/build/linux-release`, and
+`./release.sh` packs it as `WarriorWithin-Recompiled-v<version>-Linux-x64.tar.gz`.
+
 ## Layout
 
 - `src/game` - hooks into the game's code.
 - `src/common` - the settings panel, keyboard controls and the entries added to the game's menus.
 - `config/game.toml` - the recompiler's configuration and the addresses of the XDK functions in the game.
-- `patches/sdk.patch` - changes to the SDK: HDR output, shadow map and glow fixes, frame pacing, push buffer support.
+- `patches/sdk.patch` - changes to the SDK: HDR output, shadow map and glow fixes, frame pacing, push buffer support,
+  and the Linux port of its runtime.
 - `tools` - scripts used while developing.
 
 ## Credits

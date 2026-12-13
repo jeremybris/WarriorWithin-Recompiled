@@ -1,4 +1,4 @@
-// The bloom option (bloom in the settings file: 0 off, 1 original, 2 high, 3 very high) and the soft focus option
+﻿// The bloom option (bloom in the settings file: 0 off, 1 original, 2 high, 3 very high) and the soft focus option
 // (soft_focus).
 //
 // The game's bloom, each frame after the scene is drawn (640x480, target S):
@@ -17,7 +17,7 @@
 // soft_focus = false leaves that last draw out and the picture stays sharp.
 // Nothing here knows the atlas's address: it is the 640 wide target, without a depth buffer, that the game draws
 // into with screen space quads carrying four sets of texture coordinates (the blur's taps).
-// (Direct3D 12 only, like every gpu::Extension.)
+// (The Vulkan renderer runs these hooks too; the anti-aliasing pass, smaa.cpp, is Direct3D 12 only.)
 #include <cstdint>
 #include <memory>
 
