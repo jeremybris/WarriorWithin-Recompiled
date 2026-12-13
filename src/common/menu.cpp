@@ -19,6 +19,7 @@
 #include "audio/audio.h"
 #include "bloom.h"
 #include "smaa.h"
+#include "watchdog.h"
 #include "xdk/d3d8.h"
 #include "kernel/kernel.h"
 #include "xdk/d3d8.h"
@@ -349,6 +350,7 @@ void AskExit(bool ask) { g_ask_exit = ask; }
 bool AskingExit() { return g_ask_exit; }
 
 void Draw(double fps) {
+    watchdog::Frame();
     // each frame: the setting can change mid game
     bool wide = app::Widescreen();
     *static_cast<uint8_t*>(kernel::HostPtr(kGameWidescreen)) = wide ? 1 : 0;

@@ -3,8 +3,9 @@ set "GAME_EXE=PoPWW"
 cd /d "%~dp0"
 set "OUT=out\build\release"
 rem release.bat [version]: the zip is named for what it is, WarriorWithin-Recompiled-v1.2.0-Windows-x64.zip
-set "VERSION=%~1"
-if "%VERSION%"=="" set "VERSION=0.1.0"
+rem the version is the one in the VERSION file, which the build writes into the log; an argument must agree with it
+set /p VERSION=<VERSION
+if not "%~1"=="" if not "%~1"=="%VERSION%" (echo VERSION says %VERSION%, not %~1: set it there and build again & exit /b 1)
 set "ZIP=WarriorWithin-Recompiled-v%VERSION%-Windows-x64.zip"
 rem 7-Zip from the PATH, else from where its installer puts it
 set "SEVENZIP=7z"

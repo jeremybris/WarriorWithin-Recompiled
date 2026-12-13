@@ -38,6 +38,11 @@ endif()
 # target name = GAME_EXE in build.bat, xbe = GAME_XBE
 add_xbe_image(PoPWW default.xbe game.toml ${GAME_PARTITIONS} game)
 
+# the release this builds, for the log's first lines; release.bat names the zip by the same file
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
+file(STRINGS VERSION POPWW_VERSION LIMIT_COUNT 1)
+set_source_files_properties(src/common/watchdog.cpp PROPERTIES COMPILE_DEFINITIONS "POPWW_VERSION=\"${POPWW_VERSION}\"")
+
 # full runtime log (file opens, traps, device setup) in an optimized build: cmake -DPOPWW_VERBOSE_LOG=ON
 option(POPWW_VERBOSE_LOG "Write the verbose runtime log in release builds" ON)
 if(POPWW_VERBOSE_LOG)

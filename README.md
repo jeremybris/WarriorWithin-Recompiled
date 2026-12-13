@@ -69,8 +69,11 @@ real frame time, so the game plays at the same speed at any frame rate: the fram
 - `PoPWW.exe --prepare --game=<path>` builds the game's code without a window, printing `progress` lines, and exits.
 - Everything the game writes (settings, saves in `hdd`, logs, crash dumps, caches, the built `PoPWW.dll`) goes beside
   the exe. When the `RECOMPLAUNCHER_DATA` environment variable names a folder, it all goes there instead.
-- `recomplauncher.json` describes all of this to [RecompLauncher](https://recomplauncher.com). `release.bat <version>`
-  packs it at the top of `WarriorWithin-Recompiled-v<version>-Windows-x64.zip`.
+- Each log begins with the release that wrote it. When the game shows no frame for 20 seconds, the log says so and
+  lists where every game thread stopped, so a report of a freeze carries the place; F3 writes the same list on demand.
+- `recomplauncher.json` describes all of this to [RecompLauncher](https://recomplauncher.com). `release.bat` packs it
+  at the top of `WarriorWithin-Recompiled-v<version>-Windows-x64.zip`, the version being the one in
+  the `VERSION` file.
 
 ## Building
 

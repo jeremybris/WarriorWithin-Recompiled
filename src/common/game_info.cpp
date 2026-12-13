@@ -4,11 +4,17 @@
 #include "xdk/d3d8.h"
 #include "keyboard.h"
 #include "menu.h"
+#include "watchdog.h"
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
 // The game's gamma ramp (console contrast) is off unless the settings turn it on: it pushes dark tones down, level 16
 // to 7, which a television of the time lifted again and a monitor shows as black. Set before the settings load.
 static const bool kRampDefault = (d3d::g_title_ramp = false);
+
+static void Init() {
+    watchdog::Init();
+    bloom::Init();
+}
 
 const app::GameInfo app::kGame = {
     .title = L"Prince of Persia: Warrior Within",              // window and splash
@@ -27,7 +33,7 @@ const app::GameInfo app::kGame = {
                 {"console_contrast", &d3d::g_title_ramp, nullptr}},  // game settings kept in the settings file
     .load = nullptr,                      // reads more from the settings file's toml::table
     .save = nullptr,                      // writes more into it
-    .init = bloom::Init,                   // after the settings load, before the window and boot
+    .init = Init,                          // after the settings load, before the window and boot
     .loaded = nullptr,                    // image in memory, before its entry point runs
     .window = nullptr,                    // the game window is up
     .message = keyboard::Message,               // window messages first; true takes one
