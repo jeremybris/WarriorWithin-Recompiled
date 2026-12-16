@@ -268,3 +268,17 @@ X86_FUNC(sub_003CBC90) {
     DropBrokenSubMaterials("dropping a reference", ctx);
     __imp__sub_003CBC90(ctx, base);
 }
+
+// sub_000C5130 draws a 2D picture given as fractions of the screen (the red seal behind the main menu, the medallion
+// of the pause menu). With the game's widescreen switch set (0x945678, see src/common/menu.cpp) it narrows the
+// picture to 3/4 about its own centre. The port already narrows all the game's 2D about the centre of the screen
+// (State::squeeze_x), so these pictures were narrowed twice and a circle became an oval. The switch reads as off
+// while this draws: the picture then gets the one narrowing everything else gets.
+X86_EXTERN_FUNC(__imp__sub_000C5130);
+X86_FUNC(sub_000C5130) {
+    auto* wide = static_cast<uint8_t*>(HostPtr(0x945678));
+    uint8_t was = *wide;
+    *wide = 0;
+    __imp__sub_000C5130(ctx, base);
+    *wide = was;
+}
