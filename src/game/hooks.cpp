@@ -292,7 +292,8 @@ X86_EXTERN_FUNC(__imp__sub_00031510);
 X86_FUNC(sub_00031510) {
     uint32_t info = ctx.esi;
     __imp__sub_00031510(ctx, base);
-    uint32_t language = std::min(app::Get().language, 5u);
+    uint32_t language = app::Get().language;
+    if (language > 5) language = 0;  // a language the panel lists and the game does not have: english
     std::memcpy(HostPtr(info + 4), &language, 4);
     LOG_FIRST(1, "game: language %u", language);
 }

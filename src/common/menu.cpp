@@ -271,11 +271,17 @@ void DrawPanel(double fps) {
         ImGui::TextColored(kDim, "On: shadows darkened as the console showed them, which can hide dark things");
         ImGui::TextColored(kDim, "Off: the picture as the game drew it");
         Heading("Game");
-        // in the game's own order: see sub_00031510 in src/game/hooks.cpp
-        static const char* const kLanguageNames[] = {"English", "Fran\xC3\xA7" "ais", "Espa\xC3\xB1ol", "Italiano", "Deutsch", "Nederlands"};
-        if (s.language > 5) s.language = 0;
-        other |= Choice("Language", s.language, kLanguageNames, 6);
-        ImGui::TextColored(kDim, "The game reads its language when it starts: restart the game to change it");
+        // The first six in the game's own order: see sub_00031510 in src/game/hooks.cpp. The rest are placeholders for
+        // languages the game was not made in, where it plays in English. The panel's font has Latin letters only.
+        static const char* const kLanguageNames[] = {
+            "English", "Fran\xC3\xA7" "ais", "Espa\xC3\xB1ol", "Italiano", "Deutsch", "Nederlands",
+            "Portugu\xC3\xAAs (n/a)", "Russian (n/a)", "Chinese (n/a)",
+            "Japanese (n/a)", "Korean (n/a)"};
+        constexpr uint32_t kLanguageCount = sizeof(kLanguageNames) / sizeof(kLanguageNames[0]);
+        if (s.language >= kLanguageCount) s.language = 0;
+        other |= Choice("Language", s.language, kLanguageNames, kLanguageCount);
+        if (s.language > 5) ImGui::TextColored(kDim, "Not in the game, which plays in English");
+        ImGui::TextColored(kDim, "Read when the game starts: restart to change");
         other |= ImGui::Checkbox("Skip intro videos", &Opt().skip_intros);
         other |= ImGui::Checkbox("Skip the opening cinematic", &Opt().skip_opening);
         ImGui::PopItemWidth();
