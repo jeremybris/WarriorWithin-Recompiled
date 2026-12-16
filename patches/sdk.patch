@@ -2698,7 +2698,7 @@ index 2f19baa..d8f83fd 100644
  #define X86_TRACED_FUNC(name, impl, va)                                       \
      extern "C" void name##_traced(X86Context& __restrict ctx, uint8_t* base) { \
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
-index 88d8079..4fd6da7 100644
+index 88d8079..d959855 100644
 --- a/runtime/gpu/backend_common.cpp
 +++ b/runtime/gpu/backend_common.cpp
 @@ -5,7 +5,9 @@
@@ -2711,7 +2711,7 @@ index 88d8079..4fd6da7 100644
  #include <cwchar>
  #include <vector>
  
-@@ -70,8 +72,12 @@ constexpr float kFogTableLinear = 3.0f;
+@@ -70,8 +72,15 @@ constexpr float kFogTableLinear = 3.0f;
  constexpr float kGlowBoxTexels = 3.0f;  // console texels across the box each wide tap averages
  
  void FillTexelConstants(int i, const TextureDesc& d, const StageInfo& stages, DrawConstants& c) {
@@ -2720,13 +2720,16 @@ index 88d8079..4fd6da7 100644
 +    c.texsize[i][0] = float(stages.over_w[i] ? stages.over_w[i] : d.width);
 +    c.texsize[i][1] = float(stages.over_h[i] ? stages.over_h[i] : d.height);
 +    // a depth texture over the corner of a larger depth buffer: its own last texel centre, where shadow() ends it
-+    c.spread[i][0] = stages.over_w[i] ? (float(d.width) - 0.5f) / float(stages.over_w[i]) : 0.0f;
-+    c.spread[i][1] = stages.over_h[i] ? (float(d.height) - 0.5f) / float(stages.over_h[i]) : 0.0f;
++    c.spread[i][0] = stages.over_w[i] ? (float(stages.over_x[i] + d.width) - 0.5f) / float(stages.over_w[i]) : 0.0f;
++    c.spread[i][1] = stages.over_h[i] ? (float(stages.over_y[i] + d.height) - 0.5f) / float(stages.over_h[i]) : 0.0f;
++    // and where it starts there: TexUv adds it, shadow() ends the texture at it
++    c.texsize[i][2] = stages.over_w[i] ? float(stages.over_x[i]) / float(stages.over_w[i]) : 0.0f;
++    c.texsize[i][3] = stages.over_h[i] ? float(stages.over_y[i]) / float(stages.over_h[i]) : 0.0f;
 +    c.spread[i][2] = stages.over_border[i] ? 1.0f : 0.0f;
      if (!stages.rt[i]) return;
      float k = stages.k[i];
      // a 3 console texel box per tap keeps the console chain's glow width and brightness
-@@ -745,12 +751,21 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
+@@ -745,12 +754,21 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
      }
  }
  
@@ -2749,7 +2752,7 @@ index 88d8079..4fd6da7 100644
          fwrite(src.data(), 1, src.size(), f);
          fclose(f);
      }
-@@ -760,14 +775,14 @@ void CaptureShader(CaptureLog& cap, const char* kind, uint64_t key, const std::s
+@@ -760,14 +778,14 @@ void CaptureShader(CaptureLog& cap, const char* kind, uint64_t key, const std::s
  }  // namespace
  
  void StartCapture(CaptureLog& cap) {
@@ -2768,7 +2771,7 @@ index 88d8079..4fd6da7 100644
      cap.i = cap.rt = 0;
      cap.seen.clear();
      cap.shaders.clear();
-@@ -776,10 +791,11 @@ void StartCapture(CaptureLog& cap) {
+@@ -776,10 +794,11 @@ void StartCapture(CaptureLog& cap) {
  void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const PsoKey& k, const DrawConstants& c) {
      fprintf(cap.file,
              "%04u draw rt %08X ds %08X prim %u count %u vs %08X ps %08X blend %u %X %X zen %u %X zwrite %u "
@@ -2783,7 +2786,7 @@ index 88d8079..4fd6da7 100644
  }
  
  // small draws: their inputs and constants; then ends the draw's line
-@@ -796,7 +812,7 @@ void CaptureShaders(CaptureLog& cap, const State& s, const Assembled& a, const D
+@@ -796,7 +815,7 @@ void CaptureShaders(CaptureLog& cap, const State& s, const Assembled& a, const D
  
  // BITMAPFILEHEADER and BITMAPINFOHEADER, top down 32 bit
  void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t>& px, uint32_t w, uint32_t h) {
@@ -2792,7 +2795,7 @@ index 88d8079..4fd6da7 100644
      if (!f) return;
      uint8_t hd[kBmpHeaderBytes] = {'B', 'M'};
      auto put = [&](int o, uint32_t v) { std::memcpy(hd + o, &v, 4); };
-@@ -813,7 +829,42 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
+@@ -813,7 +832,42 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
      fclose(f);
  }
  
@@ -2836,7 +2839,7 @@ index 88d8079..4fd6da7 100644
  
  std::unique_ptr<Backend> CreateRenderer(app::Renderer setting) {
      switch (Renderer(setting)) {
-@@ -884,5 +935,6 @@ float SdrWhiteNits(HMONITOR mon) {
+@@ -884,5 +938,6 @@ float SdrWhiteNits(HMONITOR mon) {
      }
      return kDefaultPaperNits;
  }
@@ -2844,7 +2847,7 @@ index 88d8079..4fd6da7 100644
  
  }  // namespace gpu
 diff --git a/runtime/gpu/backend_common.h b/runtime/gpu/backend_common.h
-index 0186e49..f1ff5bc 100644
+index 0186e49..5dd3374 100644
 --- a/runtime/gpu/backend_common.h
 +++ b/runtime/gpu/backend_common.h
 @@ -9,7 +9,12 @@
@@ -2860,13 +2863,14 @@ index 0186e49..f1ff5bc 100644
  
  #include <chrono>
  #include <cstdint>
-@@ -168,12 +173,28 @@ struct StageInfo {
+@@ -168,12 +173,29 @@ struct StageInfo {
      bool rt[4] = {};            // stage samples a render target
      float k[4] = {1, 1, 1, 1};  // Extension::Sample's k
      float wide[4] = {};         // host texels per console texel of a target read into a smaller one, 0 otherwise
 +    // the target's console size where the stage's texture is the top left part of a larger target, else 0:
 +    // its texel coordinates are over that size
 +    uint32_t over_w[4] = {}, over_h[4] = {};
++    uint32_t over_x[4] = {}, over_y[4] = {};  // where in that buffer the texture starts, in texels
 +    bool over_border[4] = {};  // the sampler of that stage has a border
  };
  
@@ -2889,7 +2893,7 @@ index 0186e49..f1ff5bc 100644
  constexpr uint32_t kFillWireframe = 0x1B01;  // D3DFILL_WIREFRAME
  
  constexpr float kUpscaledMin = 1.01f;  // host texels per console texel past rounding: the target is upscaled
-@@ -190,6 +211,7 @@ constexpr uint32_t kTexfLinear = 2;
+@@ -190,6 +212,7 @@ constexpr uint32_t kTexfLinear = 2;
  constexpr uint32_t kTexfAnisotropic = 3;
  // D3DTADDRESS values the samplers test
  constexpr uint32_t kTaddressWrap = 1;
@@ -2897,7 +2901,7 @@ index 0186e49..f1ff5bc 100644
  constexpr uint32_t kTaddressClamp = 3;
  
  constexpr uint32_t kQuadVertices = 6;  // a quad drawn as two triangles
-@@ -308,7 +330,9 @@ void CaptureShaders(CaptureLog& cap, const State& s, const Assembled& a, const D
+@@ -308,7 +331,9 @@ void CaptureShaders(CaptureLog& cap, const State& s, const Assembled& a, const D
  void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t>& px, uint32_t w, uint32_t h);
  
  // the output showing monitor mon, false when no adapter has it; Windows' SDR brightness there in nits
@@ -2908,7 +2912,7 @@ index 0186e49..f1ff5bc 100644
  
  }  // namespace gpu
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 7945608..74892ad 100644
+index 7945608..e64cbcd 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
 @@ -17,11 +17,15 @@
@@ -3557,16 +3561,17 @@ index 7945608..74892ad 100644
  ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTextures& stages) {
      TexInfo& info = stages.info[stage];
      D3D12_SHADER_RESOURCE_VIEW_DESC& sv = stages.sv[stage];
-@@ -1595,6 +2055,8 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1595,6 +2055,9 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      stages.rt[stage] = false;
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
 +    stages.over_w[stage] = stages.over_h[stage] = 0;
++    stages.over_x[stage] = stages.over_y[stage] = 0;
 +    stages.over_border[stage] = false;
      sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
      sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
      sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-@@ -1610,7 +2072,36 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1610,7 +2073,44 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      bool box = true;
      if (ext_) ext_->Sample(d.data, fi.depth, stage, alt, stages.k[stage], box);
      auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height) | alt);
@@ -3585,12 +3590,20 @@ index 7945608..74892ad 100644
 +            if (ID3D12Resource* r = BindTargetWindow(stage, d, t, x0, y0, stages)) return r;
 +        }
 +    }
-+    // A depth texture laid over the top left of a larger depth buffer (a 512x512 shadow map kept in a 1024x512
-+    // surface): the buffer is the texture, read with texel coordinates over the buffer's size.
++    // A depth texture laid over part of a larger depth buffer (two 512x512 shadow maps kept side by side in a
++    // 1024x512 surface, the second texture starting 512 texels into the buffer's first row): the buffer is the
++    // texture, read with texel coordinates over the buffer's size from where the texture starts in it.
 +    if (tit == targets_.end() && plain && d.linear && fi.depth) {
 +        for (auto it = targets_.begin(); it != targets_.end(); ++it) {
 +            Target& t = it->second;
-+            if (!t.depth || t.data != d.data || t.gw < d.width || t.gh < d.height) continue;
++            if (!t.depth || d.data < t.data || t.gw < d.width || t.gh < d.height) continue;
++            uint32_t texel = ShadowDepthKind(d.format) == 2 ? 2 : 4, pitch = t.gw * texel, off = d.data - t.data;
++            uint32_t x0 = (off % pitch) / texel, y0 = off / pitch;
++            if (off % texel || x0 + d.width > t.gw || y0 + d.height > t.gh) continue;
++            stages.over_x[stage] = x0;
++            stages.over_y[stage] = y0;
++            if (off) LOG_FIRST(4, "d3d12: depth texture %08X %ux%u starts at %u,%u of the depth buffer at %08X", d.data, d.width,
++                               d.height, x0, y0, t.data);
 +            LOG_FIRST(4, "d3d12: depth texture %08X %ux%u reads the %ux%u depth buffer there", d.data, d.width, d.height,
 +                      t.gw, t.gh);
 +            stages.over_w[stage] = t.gw;
@@ -3604,7 +3617,7 @@ index 7945608..74892ad 100644
          return BindTargetTexture(s, stage, d, tit->second, box, stages);
      }
      return BindGuestTexture(s, stage, d, fi, stages);
-@@ -1653,6 +2144,9 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
+@@ -1653,6 +2153,9 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
                                           : D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
          sd.ComparisonFunc = Cmp(s.rs[kRsShadowFunc]);
          sd.MaxAnisotropy = 0;
@@ -3614,7 +3627,7 @@ index 7945608..74892ad 100644
      }
      return sd;
  }
-@@ -1681,10 +2175,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
+@@ -1681,10 +2184,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
      if (vit != shader_src_.end()) {
          sh.vs_code = blobs_[vit->second].Get();
          sh.vh = vit->second;
@@ -3628,7 +3641,7 @@ index 7945608..74892ad 100644
      shader_src_[sh.vkey] = sh.vh;
  }
  
-@@ -1709,9 +2204,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
+@@ -1709,9 +2213,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
      if (pit != shader_src_.end()) {
          sh.ps_code = blobs_[pit->second].Get();
          sh.ph = pit->second;
@@ -3640,7 +3653,7 @@ index 7945608..74892ad 100644
      shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
  }
  
-@@ -1976,15 +2471,22 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -1976,15 +2480,22 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
      g_perf.draws++;
      if (cap_.file) CapStep(s.rt);
      if (DepthCopy(s)) return;
@@ -3665,7 +3678,7 @@ index 7945608..74892ad 100644
      // vertex shader
      DrawShaders sh = ClassifyShaders(s, a, count);
      if (sh.prog) EnsureProgramHash(s);
-@@ -2241,18 +2743,101 @@ void D3D12Backend::ResizeSwap() {
+@@ -2241,18 +2752,101 @@ void D3D12Backend::ResizeSwap() {
      GetClientRect(hwnd, &rc);
      uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
      uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
@@ -3769,7 +3782,7 @@ index 7945608..74892ad 100644
  void D3D12Backend::FinishCapture(const Surface& front) {
      CapStep(Surface{});
      if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
-@@ -2262,6 +2847,12 @@ void D3D12Backend::FinishCapture(const Surface& front) {
+@@ -2262,6 +2856,12 @@ void D3D12Backend::FinishCapture(const Surface& front) {
          D3D12_RESOURCE_STATES st = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          CapSave({.res = t.res.Get(), .state = &st, .fmt = t.fmt, .w = t.w, .h = t.h}, name);
      }
@@ -3782,7 +3795,7 @@ index 7945608..74892ad 100644
      fclose(cap_.file);
      cap_.file = nullptr;
      cap_tex_.clear();
-@@ -2290,7 +2881,7 @@ void D3D12Backend::UploadGammaRamp() {
+@@ -2290,7 +2890,7 @@ void D3D12Backend::UploadGammaRamp() {
      cl_->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
  }
  
@@ -3791,7 +3804,7 @@ index 7945608..74892ad 100644
      // 16:9 when the console reports a widescreen display, else 4:3
      bool wide = app::Widescreen();
      float aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
-@@ -2299,13 +2890,20 @@ void D3D12Backend::BlitFrame(Target& t) {
+@@ -2299,13 +2899,20 @@ void D3D12Backend::BlitFrame(Target& t) {
      float vw = std::min(w, h * aspect);
      float vh = vw / aspect;
      float uv[4] = {0, 0, 1, 1};
@@ -3814,7 +3827,7 @@ index 7945608..74892ad 100644
  }
  
  void D3D12Backend::RenderUi() {
-@@ -2326,10 +2924,14 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
+@@ -2326,10 +2933,14 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
      D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
      float black[4] = {0, 0, 0, 1};
      cl_->ClearRenderTargetView(rh, black, 0, nullptr);
@@ -3833,7 +3846,7 @@ index 7945608..74892ad 100644
      Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
  }
  
-@@ -2359,6 +2961,7 @@ void D3D12Backend::ResetFrame() {
+@@ -2359,6 +2970,7 @@ void D3D12Backend::ResetFrame() {
      f.alloc->Reset();
      f.garbage.clear();
      f.used = 0;
@@ -3841,7 +3854,7 @@ index 7945608..74892ad 100644
      f.srv = 0;
      cl_->Reset(f.alloc.Get(), nullptr);
      Begin();
-@@ -2423,6 +3026,8 @@ void D3D12Backend::ApplySettings() {
+@@ -2423,6 +3035,8 @@ void D3D12Backend::ApplySettings() {
          Flush();
          for (auto& [key, tg] : targets_) (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
          targets_.clear();
@@ -3850,7 +3863,7 @@ index 7945608..74892ad 100644
          scale_ = want;
          if (ext_) ext_->Reset(*this);
          bound_rt_ = bound_ds_ = nullptr;
-@@ -2663,6 +3268,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
+@@ -2663,6 +3277,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
  // the frame moves to another target: save the one it leaves
  void D3D12Backend::CapStep(const Surface& rt) {
      uint32_t d = rt.header ? mem::VirtualFromPhysical(rt.data) : 0;
@@ -3986,7 +3999,7 @@ index d06532d..7b1b88e 100644
              Batch* b;
              {
 diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
-index 2bd0667..aa5d238 100644
+index 2bd0667..6c3fe61 100644
 --- a/runtime/gpu/shaders.cpp
 +++ b/runtime/gpu/shaders.cpp
 @@ -74,7 +74,9 @@ int mac_arl(float v) { return (int)floor(v + 1e-3); }
@@ -4014,7 +4027,7 @@ index 2bd0667..aa5d238 100644
      auto depth = [&](const std::string& ref) {
          std::string uv = TexUv(t, i, F("%s.xy / %s.w", q, q));
 -        std::string rest = F(", %s, %d, i.pos.xy, texsize[%d].xy)", ref.c_str(), t.shadow, i);
-+        std::string rest = F(", %s, %d, i.pos.xy, spread[%d].xyz)", ref.c_str(), t.shadow, i);
++        std::string rest = F(", %s, %d, i.pos.xy, spread[%d].xyz, texsize[%d])", ref.c_str(), t.shadow, i, i);
          return put(F("shadow(tex%d, smp%d, ", i, i) + uv + rest);
      };
      std::string s;
@@ -4027,25 +4040,34 @@ index 2bd0667..aa5d238 100644
          case 5:  // clip plane: a set compare_mode bit kills at >= 0, a clear one below 0
              s = put("0");
              for (int j = 0; j < 4; j++) s += F("if (%s.%c %s 0) discard;\n", q, "xyzw"[j], ((k.compare_mode >> (i * 4 + j)) & 1) ? ">=" : "<");
-@@ -554,8 +556,11 @@ std::string ShaderHooks::Constants() const { return "    float4 ext;\n"; }
+@@ -554,8 +556,20 @@ std::string ShaderHooks::Constants() const { return "    float4 ext;\n"; }
  std::string ShaderHooks::Shadow() const {
      std::string r = g_reversed_depth ? "1 - clamp(z, 0, mx) / mx" : "clamp(z, 0, mx) / mx";
      return R"(// the sampler compares, a linear filter blends the four results like the console does
 -float4 shadow(Texture2D<float> t, SamplerComparisonState s, float2 uv, float z, int fmt, float2 px, float2 size) {
-+float4 shadow(Texture2D<float> t, SamplerComparisonState s, float2 uv, float z, int fmt, float2 px, float3 lim) {
++float4 shadow(Texture2D<float> t, SamplerComparisonState s, float2 uv, float z, int fmt, float2 px, float3 lim, float4 org) {
      float mx = fmt == 2 ? 65535.0 : 16777215.0;
 +    // a map kept in the corner of a larger depth buffer ends at its own edge, not the buffer's
-+    // past it the border where the sampler has one (lim.z), else the edge texel
-+    if (lim.x > 0) uv = lim.z > 0 && any(uv > lim.xy) ? (float2)-1 : min(uv, lim.xy);
++    // past it the border where the sampler has one (lim.z), else the edge texel. A map that starts inside the
++    // buffer (org.zw: a second map beside the first) ends the same way at its near edges, or it would read on
++    // into its neighbour.
++    if (lim.x > 0) {
++        float2 lo = org.zw + 0.5 / org.xy;
++        bool bx = org.z > 0, by = org.w > 0;
++        bool past = any(uv > lim.xy) || (bx && uv.x < lo.x) || (by && uv.y < lo.y);
++        if (bx) uv.x = max(uv.x, lo.x);
++        if (by) uv.y = max(uv.y, lo.y);
++        uv = lim.z > 0 && past ? (float2)-1 : min(uv, lim.xy);
++    }
      return t.SampleCmpLevelZero(s, uv, )" + r + R"().xxxx;
  }
  )";
-@@ -994,7 +999,7 @@ std::string PixelHlsl(const PixelKey& k) {
+@@ -994,7 +1008,7 @@ std::string PixelHlsl(const PixelKey& k) {
              std::string cube;
              if (t.shadow)
                  body += F("float4 t%d = shadow(tex%d, smp%d, ", i, i, i) + TexUv(t, i, F("tc%d.xy / tc%d.w", i, i)) +
 -                        F(", tc%d.z / tc%d.w, %d, i.pos.xy, texsize[%d].xy);\n", i, i, t.shadow, i);
-+                        F(", tc%d.z / tc%d.w, %d, i.pos.xy, spread[%d].xyz);\n", i, i, t.shadow, i);
++                        F(", tc%d.z / tc%d.w, %d, i.pos.xy, spread[%d].xyz, texsize[%d]);\n", i, i, t.shadow, i, i);
              else if (t.kind == kTex2D && (t.flags & kTexWide))
                  body += F("float4 t%d = spreadtap(tex%d, smp%d, %s, spread[%d], %s);\n", i, i, i, uv.c_str(), i, Hooks().ReadScale(t).c_str());
              else if (t.kind == kTex2D) body += F("float4 t%d = tex%d.Sample(smp%d, %s);\n", i, i, i, uv.c_str());
@@ -4400,7 +4422,7 @@ index 0b95c4b..174ab49 100644
  
  }  // namespace gpu
 diff --git a/runtime/gpu/vulkan.cpp b/runtime/gpu/vulkan.cpp
-index 14ee2e1..371cb05 100644
+index 14ee2e1..b66232f 100644
 --- a/runtime/gpu/vulkan.cpp
 +++ b/runtime/gpu/vulkan.cpp
 @@ -20,7 +20,15 @@
@@ -4612,11 +4634,12 @@ index 14ee2e1..371cb05 100644
      bound_rt_ = bound_ds_ = nullptr;
  }
  
-@@ -1968,20 +2023,97 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures&
+@@ -1968,20 +2023,106 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures&
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
      stages.levels[stage] = 1;
 +    stages.over_w[stage] = stages.over_h[stage] = 0;
++    stages.over_x[stage] = stages.over_y[stage] = 0;
 +    stages.over_border[stage] = false;
      TextureDesc d;
      if (!s.textures[size_t(stage)] || !Describe(s.textures[size_t(stage)], d)) return VK_NULL_HANDLE;
@@ -4645,12 +4668,20 @@ index 14ee2e1..371cb05 100644
 +            if (VkImageView v = BindTargetWindow(stage, d, t, x0, y0, stages)) return v;
 +        }
 +    }
-+    // A depth texture laid over the top left of a larger depth buffer (a 512x512 shadow map kept in a 1024x512
-+    // surface): the buffer is the texture, read with texel coordinates over the buffer's size.
++    // A depth texture laid over part of a larger depth buffer (two 512x512 shadow maps kept side by side in a
++    // 1024x512 surface, the second texture starting 512 texels into the buffer's first row): the buffer is the
++    // texture, read with texel coordinates over the buffer's size from where the texture starts in it.
 +    if (tit == targets_.end() && plain && d.linear && fi.depth) {
 +        for (auto it = targets_.begin(); it != targets_.end(); ++it) {
 +            Target& t = it->second;
-+            if (!t.depth || t.data != d.data || t.gw < d.width || t.gh < d.height) continue;
++            if (!t.depth || d.data < t.data || t.gw < d.width || t.gh < d.height) continue;
++            uint32_t texel = ShadowDepthKind(d.format) == 2 ? 2 : 4, pitch = t.gw * texel, off = d.data - t.data;
++            uint32_t x0 = (off % pitch) / texel, y0 = off / pitch;
++            if (off % texel || x0 + d.width > t.gw || y0 + d.height > t.gh) continue;
++            stages.over_x[stage] = x0;
++            stages.over_y[stage] = y0;
++            if (off) LOG_FIRST(4, "vulkan: depth texture %08X %ux%u starts at %u,%u of the depth buffer at %08X", d.data, d.width,
++                               d.height, x0, y0, t.data);
 +            LOG_FIRST(4, "vulkan: depth texture %08X %ux%u reads the %ux%u depth buffer there", d.data, d.width,
 +                      d.height, t.gw, t.gh);
 +            stages.over_w[stage] = t.gw;
@@ -4714,7 +4745,7 @@ index 14ee2e1..371cb05 100644
                                               DrawTextures& stages) {
      TexInfo& info = stages.info[stage];
      if (&t == draw_ds_) return VK_NULL_HANDLE;
-@@ -1997,7 +2129,7 @@ VkImageView VulkanBackend::BindTargetTexture(const State& s, int stage, const Te
+@@ -1997,7 +2138,7 @@ VkImageView VulkanBackend::BindTargetTexture(const State& s, int stage, const Te
      // a pass shrinking it averages each tap over a console texel, else upscaled taps skip texels and ghost
      Target* rt = FindTarget(s.rt, false);
      float k = float(t.w) / (t.gw * stages.k[stage]);
@@ -4723,7 +4754,7 @@ index 14ee2e1..371cb05 100644
          stages.wide[stage] = k;
          info.flags |= kTexWide;
      }
-@@ -2411,6 +2543,9 @@ SamplerDesc StageSampler(const State& s, int i, const DrawTextures& stages, bool
+@@ -2411,6 +2552,9 @@ SamplerDesc StageSampler(const State& s, int i, const DrawTextures& stages, bool
          sd.mip = VK_SAMPLER_MIPMAP_MODE_NEAREST;
          sd.compare = CmpFunc(s.rs[kRsShadowFunc]);
          sd.aniso = 1;
@@ -4733,7 +4764,7 @@ index 14ee2e1..371cb05 100644
      }
      return sd;
  }
-@@ -2493,6 +2628,11 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -2493,6 +2637,11 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
      g_perf.draws++;
      if (cap_.file) CapStep(s.rt);
      if (DepthCopy(s)) return;
@@ -4745,7 +4776,7 @@ index 14ee2e1..371cb05 100644
      Assembled& a = asm_;
      {
          PerfScope perf_assemble{g_perf.assemble};
-@@ -2705,7 +2845,7 @@ void VulkanBackend::CopyByDraw(Target& src_t, Target& dst_t, const CopyList& l)
+@@ -2705,7 +2854,7 @@ void VulkanBackend::CopyByDraw(Target& src_t, Target& dst_t, const CopyList& l)
          float w = (r.x1 - r.x0) * dst_scale;
          float h = (r.y1 - r.y0) * dst_scale;
          // a Vulkan scissor starts inside the target
@@ -4754,7 +4785,7 @@ index 14ee2e1..371cb05 100644
                       std::min(LONG(y + h), LONG(dst_t.h))};
          if (scissor.right <= scissor.left || scissor.bottom <= scissor.top) continue;
          SetViewport(x, y, w, h);
-@@ -2812,6 +2952,9 @@ void VulkanBackend::FinishCapture(const Surface& front) {
+@@ -2812,6 +2961,9 @@ void VulkanBackend::FinishCapture(const Surface& front) {
  
  // a factory made before Windows HDR was switched no longer tells
  void VulkanBackend::DetectHdr() {
@@ -4764,7 +4795,7 @@ index 14ee2e1..371cb05 100644
      HMONITOR mon = MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTONEAREST);
      if (factory_ && mon == hdr_mon_ && factory_->IsCurrent()) return;
      hdr_mon_ = mon;
-@@ -2824,13 +2967,12 @@ void VulkanBackend::DetectHdr() {
+@@ -2824,13 +2976,12 @@ void VulkanBackend::DetectHdr() {
      hdr_display_ = found && desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
      paper_nits_ = SdrWhiteNits(mon);
      LOGR("Display HDR: %s, SDR white %.0f nits", hdr_display_ ? "on" : "off", paper_nits_);
@@ -4781,7 +4812,7 @@ index 14ee2e1..371cb05 100644
      bool vsync = app::Get().vsync;
      minimized_ = !w || !h;
      if (minimized_) return;
-@@ -3046,7 +3188,11 @@ void VulkanBackend::BlitFrame(Target& t) {
+@@ -3046,7 +3197,11 @@ void VulkanBackend::BlitFrame(Target& t) {
  void VulkanBackend::RenderUi() {
      std::lock_guard lock(app::UiLock());
      ImGui_ImplVulkan_NewFrame();
@@ -4793,7 +4824,7 @@ index 14ee2e1..371cb05 100644
      ImGui::NewFrame();
      if (app::kGame.ui) app::kGame.ui(fps_);
      ImGui::Render();
-@@ -3143,7 +3289,8 @@ void VulkanBackend::WaitGpuFrame(uint64_t n) { WaitValue(present_value_[n % (kFr
+@@ -3143,7 +3298,8 @@ void VulkanBackend::WaitGpuFrame(uint64_t n) { WaitValue(present_value_[n % (kFr
  void VulkanBackend::ApplySettings() {
      if (texturedumper::Update()) ReleasePackTextures();
      float want = app::RenderScale(guest_h_);
