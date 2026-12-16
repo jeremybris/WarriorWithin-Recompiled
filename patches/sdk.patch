@@ -2671,7 +2671,7 @@ index 2f19baa..d8f83fd 100644
  #define X86_TRACED_FUNC(name, impl, va)                                       \
      extern "C" void name##_traced(X86Context& __restrict ctx, uint8_t* base) { \
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
-index 88d8079..cdcf48e 100644
+index 88d8079..4fd6da7 100644
 --- a/runtime/gpu/backend_common.cpp
 +++ b/runtime/gpu/backend_common.cpp
 @@ -5,7 +5,9 @@
@@ -2765,7 +2765,7 @@ index 88d8079..cdcf48e 100644
      if (!f) return;
      uint8_t hd[kBmpHeaderBytes] = {'B', 'M'};
      auto put = [&](int o, uint32_t v) { std::memcpy(hd + o, &v, 4); };
-@@ -813,7 +829,38 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
+@@ -813,7 +829,42 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
      fclose(f);
  }
  
@@ -2798,14 +2798,18 @@ index 88d8079..cdcf48e 100644
 +#else
 +// An extension's picture of the finished frame (Extension::Frame) is Direct3D 12's alone, so a game with one is drawn
 +// by that renderer. XBE_ANY_RENDERER lifts that, to see the Vulkan renderer as Linux has it.
++// Not under Wine (Proton, the Steam Deck): Direct3D 12 there compiles its shaders with Wine's own HLSL compiler, which
++// reports showed failing on every vertex shader (a black screen); the Vulkan renderer, the default there, uses the
++// compiler shipped with the game, so the settings' renderer is kept.
 +app::Renderer Renderer(app::Renderer setting) {
-+    static const bool any = std::getenv("XBE_ANY_RENDERER") != nullptr;
++    static const bool any = std::getenv("XBE_ANY_RENDERER") != nullptr ||
++                            GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
 +    return g_extension && !any ? app::Renderer::D3D12 : setting;
 +}
  
  std::unique_ptr<Backend> CreateRenderer(app::Renderer setting) {
      switch (Renderer(setting)) {
-@@ -884,5 +931,6 @@ float SdrWhiteNits(HMONITOR mon) {
+@@ -884,5 +935,6 @@ float SdrWhiteNits(HMONITOR mon) {
      }
      return kDefaultPaperNits;
  }
@@ -3955,10 +3959,30 @@ index d06532d..7b1b88e 100644
              Batch* b;
              {
 diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
-index 2bd0667..2be6d8f 100644
+index 2bd0667..aa5d238 100644
 --- a/runtime/gpu/shaders.cpp
 +++ b/runtime/gpu/shaders.cpp
-@@ -433,7 +433,7 @@ std::string TexFetch(const PixelKey& k, int i) {
+@@ -74,7 +74,9 @@ int mac_arl(float v) { return (int)floor(v + 1e-3); }
+ float magclamp(float v) { float m = clamp(abs(v), 5.42101e-20, 1.84467e+19); return v < 0 ? -m : m; }
+ float4 ilu_rcp(float v) { return (1.0 / v).xxxx; }
+ float4 ilu_rcc(float v) { return magclamp(1.0 / v).xxxx; }
+-float4 ilu_rsq(float v) { return v == 0 ? (1.#INF).xxxx : (rsqrt(abs(v))).xxxx; }
++// infinity by its bits: Wine's HLSL compiler takes the 1.#INF literal for a syntax error, and then no vertex shader is
++// made and the screen stays black
++float4 ilu_rsq(float v) { return v == 0 ? (asfloat(0x7F800000)).xxxx : (rsqrt(abs(v))).xxxx; }
+ // 2^floor(v), fraction, 2^v
+ float4 ilu_exp(float v) {
+     float whole = floor(v);
+@@ -83,7 +85,7 @@ float4 ilu_exp(float v) {
+ // exponent, mantissa, log2 of |v|; zero logs to negative infinity
+ float4 ilu_log(float v) {
+     float mag = abs(v), l2 = log2(mag), ex = floor(l2);
+-    return mag == 0 ? float4(-1.#INF, 1, -1.#INF, 1) : float4(ex, mag / exp2(ex), l2, 1);
++    return mag == 0 ? float4(asfloat(0xFF800000), 1, asfloat(0xFF800000), 1) : float4(ex, mag / exp2(ex), l2, 1);
+ }
+ // power clamped to 128 less 1/256
+ float4 ilu_lit(float4 s) {
+@@ -433,7 +435,7 @@ std::string TexFetch(const PixelKey& k, int i) {
      };
      auto depth = [&](const std::string& ref) {
          std::string uv = TexUv(t, i, F("%s.xy / %s.w", q, q));
@@ -3967,7 +3991,7 @@ index 2bd0667..2be6d8f 100644
          return put(F("shadow(tex%d, smp%d, ", i, i) + uv + rest);
      };
      std::string s;
-@@ -443,7 +443,7 @@ std::string TexFetch(const PixelKey& k, int i) {
+@@ -443,7 +445,7 @@ std::string TexFetch(const PixelKey& k, int i) {
          case 1: return t.shadow ? depth("0") : put(sample2(F("%s.xy / %s.w", q, q)));
          case 2: return t.shadow ? depth(F("%s.z / %s.w", q, q)) : put(sample3(F("%s.xyz / %s.w", q, q)));
          case 3: return put(sample3(tc + ".xyz"));
@@ -3976,7 +4000,7 @@ index 2bd0667..2be6d8f 100644
          case 5:  // clip plane: a set compare_mode bit kills at >= 0, a clear one below 0
              s = put("0");
              for (int j = 0; j < 4; j++) s += F("if (%s.%c %s 0) discard;\n", q, "xyzw"[j], ((k.compare_mode >> (i * 4 + j)) & 1) ? ">=" : "<");
-@@ -554,8 +554,11 @@ std::string ShaderHooks::Constants() const { return "    float4 ext;\n"; }
+@@ -554,8 +556,11 @@ std::string ShaderHooks::Constants() const { return "    float4 ext;\n"; }
  std::string ShaderHooks::Shadow() const {
      std::string r = g_reversed_depth ? "1 - clamp(z, 0, mx) / mx" : "clamp(z, 0, mx) / mx";
      return R"(// the sampler compares, a linear filter blends the four results like the console does
@@ -3989,7 +4013,7 @@ index 2bd0667..2be6d8f 100644
      return t.SampleCmpLevelZero(s, uv, )" + r + R"().xxxx;
  }
  )";
-@@ -994,7 +997,7 @@ std::string PixelHlsl(const PixelKey& k) {
+@@ -994,7 +999,7 @@ std::string PixelHlsl(const PixelKey& k) {
              std::string cube;
              if (t.shadow)
                  body += F("float4 t%d = shadow(tex%d, smp%d, ", i, i, i) + TexUv(t, i, F("tc%d.xy / tc%d.w", i, i)) +
