@@ -282,3 +282,17 @@ X86_FUNC(sub_000C5130) {
     __imp__sub_000C5130(ctx, base);
     *wide = was;
 }
+
+// sub_00031510 fills the game's console description at 0x93F64C when the program starts: +0x10 whether the console
+// is a PAL one, +0x04 the language, as the game numbers it (0 english, 1 french, 2 spanish, 3 italian, 4 german,
+// 5 dutch). It takes the language from the console's setting, and on an NTSC console, which the runtime is, only
+// french and spanish: every other setting is english. All six languages are on the disc, so the language chosen in
+// the Recomp panel goes in here directly and the console stays as it is.
+X86_EXTERN_FUNC(__imp__sub_00031510);
+X86_FUNC(sub_00031510) {
+    uint32_t info = ctx.esi;
+    __imp__sub_00031510(ctx, base);
+    uint32_t language = std::min(app::Get().language, 5u);
+    std::memcpy(HostPtr(info + 4), &language, 4);
+    LOG_FIRST(1, "game: language %u", language);
+}

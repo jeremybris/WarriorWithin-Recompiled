@@ -14,13 +14,15 @@ Within, made by static recompilation with the [Xbox XBE Recomp](https://github.c
 
 ## Status
 
-Work in progress. The game boots, its menus work and the opening level is playable. Later levels, controllers and
-languages other than English have had little or no testing.
+Work in progress. The game boots, its menus work and the opening level is playable. Later levels and controllers have had
+little or no testing, and of the languages only English and German have been tried, briefly.
 
 ## Features
 
 - **Recomp settings panel** - F1, BACK + START, or the Recomp entry added to the game's own Options menu. Its Default
   button puts every setting back to what a new install has.
+- **Language** - English, French, Spanish, Italian, German or Dutch, as far as your copy of the game has them. The
+  game reads it when it starts.
 - **Display** - fullscreen, borderless or windowed at any resolution, with widescreen (16:9) support.
 - **HDR** - HDR10 output with paper white and peak brightness sliders (Direct3D 12, with Windows HDR on).
 - **High frame rates** - 60, 120, 144 fps or more instead of the console's 30.

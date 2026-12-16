@@ -203,12 +203,15 @@ bool DrawGraphics(app::Settings& s) {
     return changed;
 }
 
-// Every setting as a first run has it. The co-op address is no preference, and stays.
+// Every setting as a first run has it. The co-op address is no preference, and stays; so does the language, which
+// only changes at the next start.
 void Defaults() {
     app::Settings& s = app::Get();
     std::string join_ip = std::move(s.join_ip);
+    uint32_t language = s.language;
     s = app::Settings{};
     s.join_ip = std::move(join_ip);
+    s.language = language;
     bloom::g_level = 2;
     bloom::g_soft_focus = true;
     smaa::g_mode = 0;
@@ -268,6 +271,11 @@ void DrawPanel(double fps) {
         ImGui::TextColored(kDim, "On: shadows darkened as the console showed them, which can hide dark things");
         ImGui::TextColored(kDim, "Off: the picture as the game drew it");
         Heading("Game");
+        // in the game's own order: see sub_00031510 in src/game/hooks.cpp
+        static const char* const kLanguageNames[] = {"English", "Fran\xC3\xA7" "ais", "Espa\xC3\xB1ol", "Italiano", "Deutsch", "Nederlands"};
+        if (s.language > 5) s.language = 0;
+        other |= Choice("Language", s.language, kLanguageNames, 6);
+        ImGui::TextColored(kDim, "The game reads its language when it starts: restart the game to change it");
         other |= ImGui::Checkbox("Skip intro videos", &Opt().skip_intros);
         other |= ImGui::Checkbox("Skip the opening cinematic", &Opt().skip_opening);
         ImGui::PopItemWidth();
