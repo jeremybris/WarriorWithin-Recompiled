@@ -121,14 +121,19 @@ private:
             gpu::TextureDesc d{};
             if (!gpu::Describe(s.textures[0], d)) return Kind::Other;
             const uint32_t rt = Addr(s.rt.data), t = Addr(d.data);
-            const bool from_scene = d.width == 640 && d.height == 480 && t != rt;
+            // Only a surface that reads rectangles of itself is the atlas. A full screen pass that reads another
+            // 640x480 surface into the scene (some scenes blur a copy of the frame back over it, and that copy is
+            // kept in the atlas's surface) used to make the scene's surface the atlas for the rest of the frame:
+            // that pass went into a copy nobody shows, and the add then read the frame copy instead of the blurred
+            // pictures, which is a blinding white screen.
             const bool from_atlas = t >= rt && t < rt + kAtlasBytes && d.width <= 320;
-            if (from_scene || from_atlas) {
-                // some scenes move it between surfaces every frame (seen in a report): said a few times, not each frame
-                if (atlas_ != rt) LOG_FIRST(8, "bloom: its pictures are kept in the surface at %08X", rt);
+            if (from_atlas && atlas_ != rt) {
+                LOG_FIRST(8, "bloom: its pictures are kept in the surface at %08X", rt);
                 atlas_ = rt;
-                return Kind::Chain;
             }
+            // the first halving: the scene, into the atlas
+            const bool from_scene = d.width == 640 && d.height == 480 && t != rt && rt == atlas_;
+            if (from_scene || from_atlas) return Kind::Chain;
         }
         return Kind::Other;
     }
