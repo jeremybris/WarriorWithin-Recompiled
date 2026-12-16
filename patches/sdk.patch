@@ -1245,7 +1245,7 @@ index 0000000..edbcb68
 +
 +}  // namespace app
 diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
-index cdd9cdb..229dc1d 100644
+index cdd9cdb..aad5eca 100644
 --- a/runtime/app/main.cpp
 +++ b/runtime/app/main.cpp
 @@ -6,10 +6,12 @@
@@ -1270,7 +1270,22 @@ index cdd9cdb..229dc1d 100644
      CreateDirectoryW(dir.c_str(), nullptr);
      SYSTEMTIME t;
      GetLocalTime(&t);
-@@ -179,6 +181,54 @@ std::filesystem::path ExeDir() {
+@@ -126,6 +128,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+     }
+     if (intptr_t result = 0; kGame.message && kGame.message(hwnd, msg, wp, lp, &result)) return result;
+     switch (msg) {
++        case WM_SETCURSOR:
++            // no pointer over the picture: the game has no use for it, and the panel draws its own. The frame and
++            // the title bar keep theirs
++            if (LOWORD(lp) == HTCLIENT) {
++                SetCursor(nullptr);
++                return TRUE;
++            }
++            break;
+         case WM_KEYDOWN:
+             if (wp == VK_F3) DumpThreads();
+             return 0;
+@@ -179,6 +189,54 @@ std::filesystem::path ExeDir() {
      return std::filesystem::path(p).parent_path();
  }
  
@@ -1325,7 +1340,7 @@ index cdd9cdb..229dc1d 100644
  int Instance() {
      static const int n = [] {
          const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--instance");
-@@ -187,7 +237,17 @@ int Instance() {
+@@ -187,7 +245,17 @@ int Instance() {
      return n;
  }
  
@@ -1343,7 +1358,7 @@ index cdd9cdb..229dc1d 100644
  
  std::recursive_mutex& UiLock() {
      static std::recursive_mutex m;
-@@ -220,11 +280,27 @@ uint32_t RefreshRate() {
+@@ -220,11 +288,27 @@ uint32_t RefreshRate() {
  
  }  // namespace
  
@@ -1371,7 +1386,7 @@ index cdd9cdb..229dc1d 100644
      auto now = clock::now();
      if (!cap) {
          next = now;
-@@ -261,7 +337,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -261,7 +345,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
      std::string log = app::kGame.log;
      if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
@@ -1380,7 +1395,7 @@ index cdd9cdb..229dc1d 100644
      app::Load();
      if (app::kGame.init) app::kGame.init();
      if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
-@@ -269,6 +345,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -269,6 +353,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
  
      app::GameFiles game;
      if (!app::FindGame(game)) return 1;
@@ -1388,7 +1403,17 @@ index cdd9cdb..229dc1d 100644
      if (!app::PrepareGameCode(game)) return 1;
  
      bool splash = app::OpenSplash(), handover = app::StartHandover();
-@@ -304,7 +381,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -296,7 +381,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+     ImGui::CreateContext();
+     ImGuiIO& io = ImGui::GetIO();
+     io.IniFilename = nullptr;
+-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
++    // the window hides the pointer over the picture (WM_SETCURSOR); the panel draws its own
++    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NoMouseCursorChange;
+     ImGui_ImplWin32_Init(app::g_hwnd);
+ 
+     input::Init();
+@@ -304,7 +390,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
      if (app::Instance())
          SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
@@ -1399,10 +1424,10 @@ index cdd9cdb..229dc1d 100644
          return 1;
 diff --git a/runtime/app/main_linux.cpp b/runtime/app/main_linux.cpp
 new file mode 100644
-index 0000000..a7bb212
+index 0000000..8256c21
 --- /dev/null
 +++ b/runtime/app/main_linux.cpp
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,489 @@
 +// the Linux host: an SDL window and its events on the main thread, a crash report in the log; the game is described
 +// by app::kGame. It stands in for main.cpp, splash.cpp and handover.cpp.
 +#include <signal.h>
@@ -1830,6 +1855,8 @@ index 0000000..a7bb212
 +    app::ApplyNow();
 +    SDL_ShowWindow(app::g_window);
 +    SDL_RaiseWindow(app::g_window);
++    // no pointer over the window: the game has no use for it, and the panel draws its own
++    SDL_HideCursor();
 +    app::NoteWindow();
 +
 +    IMGUI_CHECKVERSION();
