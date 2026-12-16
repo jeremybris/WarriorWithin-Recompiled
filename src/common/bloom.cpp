@@ -124,7 +124,8 @@ private:
             const bool from_scene = d.width == 640 && d.height == 480 && t != rt;
             const bool from_atlas = t >= rt && t < rt + kAtlasBytes && d.width <= 320;
             if (from_scene || from_atlas) {
-                if (atlas_ != rt) LOGI("bloom: its pictures are kept in the surface at %08X", rt);
+                // some scenes move it between surfaces every frame (seen in a report): said a few times, not each frame
+                if (atlas_ != rt) LOG_FIRST(8, "bloom: its pictures are kept in the surface at %08X", rt);
                 atlas_ = rt;
                 return Kind::Chain;
             }

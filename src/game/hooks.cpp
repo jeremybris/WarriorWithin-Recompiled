@@ -13,6 +13,7 @@
 #include "../common/menu.h"
 #include "app/app.h"
 #include "core/log.h"
+#include "kernel/memory.h"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 
@@ -207,3 +208,63 @@ X86_FUNC(sub_000DA5F0) {
 // flickered through their pictures several times too fast. The hook sits at the head of that block (0x39FAAC) and
 // skips it (to 0x39FC09) except on the frames that begin a new 1/30 s of game time, where it runs as on the console.
 bool ParticlePictureHeld(X86Context&, uint8_t*) { return !g_picture_tick; }
+
+// A multi-material (GRO type 4: {interface, references, count, sub-material pointers}) adds or drops a reference on
+// each of its sub-materials by calling through the sub-material's interface: sub_003CBF60 adds, sub_003CBC90 drops.
+// A report had the adding walk stop on an entry whose object began with a null interface (exception C0000005
+// reading 00000020 under sub_0004A148, the copy of a game object, 3 s after a save): the game then calls through
+// address 0 and is gone. Why such an entry exists is not known yet. Until it is, an entry that is no material is
+// taken out of the list before the game walks it: that material is not drawn, and the log says what was there.
+namespace {
+
+constexpr uint32_t kDataBegin = 0x58C800, kDataEnd = 0x95A8DC;  // .data, where the interfaces are
+constexpr uint32_t kMaterialsMax = 0x200;                       // the loader's own limit
+
+bool Readable(uint32_t va, uint32_t bytes) {
+    return va >= 0x10000 && mem::IsCommitted(va) && mem::IsCommitted(va + bytes - 1);
+}
+
+// an object of the engine begins with a pointer to its interface, which begins with its type
+bool IsObject(uint32_t va) {
+    if (!Readable(va, 8)) return false;
+    uint32_t i = R32(va);
+    return i >= kDataBegin && i + 0x2C <= kDataEnd && R32(i) < 0x100;
+}
+
+void DropBrokenSubMaterials(const char* what, const X86Context& ctx) {
+    uint32_t mm = R32(ctx.esp + 4);
+    if (!IsObject(mm) || !Readable(mm, 0x14) || R32(R32(mm)) != 4) return;
+    uint32_t count = R32(mm + 8), list = R32(mm + 0xC);
+    if (!count) return;
+    if (count > kMaterialsMax || !Readable(list, count * 4)) {
+        LOGE("game: multi-material %08X, %s: %u sub-materials at %08X is no list. Taken as empty", mm, what, count, list);
+        LogGuestStack("broken multi-material", ctx);
+        W32(mm + 8, 0);
+        return;
+    }
+    for (uint32_t n = 0; n < count; n++) {
+        uint32_t sub = R32(list + n * 4);
+        if (!sub || IsObject(sub)) continue;
+        uint32_t head[4] = {};
+        if (Readable(sub, sizeof(head))) std::memcpy(head, HostPtr(sub), sizeof(head));
+        LOGE("game: multi-material %08X (%u references, %u sub-materials), %s: entry %u is %08X, which is no material "
+             "(%08X %08X %08X %08X). Left out",
+             mm, R32(mm + 4), count, what, n, sub, head[0], head[1], head[2], head[3]);
+        LogGuestStack("broken sub-material", ctx);
+        W32(list + n * 4, 0);
+    }
+}
+
+}  // namespace
+
+X86_EXTERN_FUNC(__imp__sub_003CBF60);
+X86_FUNC(sub_003CBF60) {
+    DropBrokenSubMaterials("adding a reference", ctx);
+    __imp__sub_003CBF60(ctx, base);
+}
+
+X86_EXTERN_FUNC(__imp__sub_003CBC90);
+X86_FUNC(sub_003CBC90) {
+    DropBrokenSubMaterials("dropping a reference", ctx);
+    __imp__sub_003CBC90(ctx, base);
+}
