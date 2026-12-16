@@ -131,8 +131,11 @@ private:
                 LOG_FIRST(8, "bloom: its pictures are kept in the surface at %08X", rt);
                 atlas_ = rt;
             }
-            // the first halving: the scene, into the atlas
-            const bool from_scene = d.width == 640 && d.height == 480 && t != rt && rt == atlas_;
+            // the first halving: the scene, into a 320x240 viewport of the atlas. Into the whole surface it is the
+            // frame copied there for another effect: rewinding time smears that copy back over the scene in rings.
+            // Taken for the halving it went into the bloom's copy, the rings read what the surface held before,
+            // and the screen turned white.
+            const bool from_scene = d.width == 640 && d.height == 480 && t != rt && rt == atlas_ && s.viewport.w < 640;
             if (from_scene || from_atlas) return Kind::Chain;
         }
         return Kind::Other;
