@@ -7,7 +7,8 @@ exe=PoPWW
 out=out/build/linux-release
 version=$(head -n 1 VERSION | tr -d '\r')
 name="WarriorWithin-Recompiled-v$version-Linux-x64"
-[ -x "$out/$exe" ] || ./build.sh
+# always: a program left from an earlier version must not be packed under the new name
+./build.sh
 sdk=$(head -n 1 "$out/sdk_dir.txt")
 stage="$out/release/$name"
 rm -rf "$out/release"
