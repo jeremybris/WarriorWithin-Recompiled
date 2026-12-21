@@ -2915,10 +2915,10 @@ index 0186e49..5dd3374 100644
  
  }  // namespace gpu
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 7945608..e64cbcd 100644
+index 7945608..d6e6039 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
-@@ -17,11 +17,15 @@
+@@ -17,13 +17,19 @@
  #include <chrono>
  #include <cmath>
  #include <cstdio>
@@ -2933,8 +2933,12 @@ index 7945608..e64cbcd 100644
 +#include <thread>
  #include <unordered_map>
  #include <unordered_set>
++#include <utility>
++#include <vector>
  
-@@ -52,6 +56,7 @@ constexpr uint64_t kStaleFrames = 8;  // frames a target may go unused and still
+ #include <imgui.h>
+ #include <backends/imgui_impl_dx12.h>
+@@ -52,6 +58,7 @@ constexpr uint64_t kStaleFrames = 8;  // frames a target may go unused and still
  constexpr uint64_t kUploadSize = 64ull << 20;
  // a draw starting with less than this left in the frame's ring waits for the GPU and starts the ring over
  constexpr uint64_t kUploadReserve = 8ull << 20;
@@ -2942,7 +2946,7 @@ index 7945608..e64cbcd 100644
  constexpr uint32_t kSrvCount = 3 * 32768;
  constexpr uint32_t kSamplerCount = 2048;
  constexpr uint32_t kRtvCount = 1024;
-@@ -229,7 +234,15 @@ private:
+@@ -229,7 +236,15 @@ private:
          ComPtr<ID3D12CommandAllocator> alloc;
          ComPtr<ID3D12Resource> upload;
          uint8_t* map = nullptr;
@@ -2959,7 +2963,7 @@ index 7945608..e64cbcd 100644
          uint64_t fence = 0;
          std::vector<ComPtr<ID3D12Resource>> garbage;
          uint32_t srv = 0;
-@@ -302,6 +315,8 @@ private:
+@@ -302,6 +317,8 @@ private:
      void EnsurePixelShader(const PixelKey& pk, DrawShaders& sh);
      void BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k);
      ID3D12PipelineState* EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
@@ -2968,7 +2972,7 @@ index 7945608..e64cbcd 100644
      void FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps, D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) const;
      void ExpandPoints(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, bool sprite);
      float TargetScale() const;  // host pixels per console pixel of the bound target
-@@ -324,7 +339,9 @@ private:
+@@ -324,7 +341,9 @@ private:
      float SamplesPerPixel() const;
      void DeliverReports();
      // shaders by source hash: Compile returns the bytecode and sets hash
@@ -2979,7 +2983,7 @@ index 7945608..e64cbcd 100644
      // Blit's pipeline
      ID3D12PipelineState* EnsureBlitPipeline(DXGI_FORMAT rtv, bool over = false);
      D3D12_GRAPHICS_PIPELINE_STATE_DESC FullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps, DXGI_FORMAT rtv) const;
-@@ -343,7 +360,7 @@ private:
+@@ -343,7 +362,7 @@ private:
      void ResizeSwap();
      void UploadGammaRamp();
      void DrawFrame(Target* t, uint32_t bi);
@@ -2988,7 +2992,7 @@ index 7945608..e64cbcd 100644
      void RenderUi();
      void ReleaseOldTextures();
      void ResetFrame();
-@@ -380,8 +397,27 @@ private:
+@@ -380,8 +399,27 @@ private:
      uint64_t SizedTargetKey(uint32_t data, bool depth, uint32_t gw, uint32_t gh) const;
      bool TargetStale(uint32_t data) const;
      void ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator it);
@@ -3016,7 +3020,7 @@ index 7945608..e64cbcd 100644
      // UploadTarget, then its step
      void UploadTarget(Target& t, const Surface& s);
      ComPtr<ID3D12Resource> CreatePixelTexture(const std::vector<uint8_t>& px, uint32_t pitch, uint32_t w, uint32_t h);
-@@ -425,6 +461,22 @@ private:
+@@ -425,6 +463,22 @@ private:
      ComPtr<ID3D12CommandQueue> queue_;
      ComPtr<IDXGISwapChain3> swap_;
      ComPtr<ID3D12Resource> bb_[kFrames];
@@ -3039,7 +3043,7 @@ index 7945608..e64cbcd 100644
      ComPtr<ID3D12Fence> fence_;
      HANDLE event_ = nullptr;
      bool ready_ = false;  // Init got as far as ImGui's renderer
-@@ -456,6 +508,42 @@ private:
+@@ -456,6 +510,42 @@ private:
      std::unordered_map<uint64_t, ComPtr<ID3DBlob>> blobs_;
      std::unordered_map<uint64_t, uint64_t> shader_src_;  // vertex and pixel program keys to source hash
      std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> psos_;
@@ -3082,7 +3086,7 @@ index 7945608..e64cbcd 100644
      std::unordered_map<uint64_t, uint32_t> samplers_;
      uint32_t smp_used_ = 0;
      std::unordered_map<uint64_t, Target> targets_;
-@@ -548,6 +636,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
+@@ -548,6 +638,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
                                   ui_heap_->GetCPUDescriptorHandleForHeapStart(),
                                   ui_heap_->GetGPUDescriptorHandleForHeapStart());
      LoadSettings();
@@ -3090,10 +3094,11 @@ index 7945608..e64cbcd 100644
      Begin();
      LOGI("d3d12: %ux%u guest, %ux%u window, render scale %.3f", width, height, bb_w_, bb_h_, scale_);
      return true;
-@@ -555,6 +644,13 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
+@@ -555,6 +646,16 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
  
  // another renderer may take the window next: the GPU finishes and ImGui lets go first
  D3D12Backend::~D3D12Backend() {
++    void WriteShaderSeed();
 +    {
 +        std::lock_guard<std::mutex> lock(async_mu_);
 +        async_stop_ = true;
@@ -3101,10 +3106,12 @@ index 7945608..e64cbcd 100644
 +    async_cv_.notify_all();
 +    for (auto& t : async_pool_) t.join();
 +    if (pso_list_) std::fclose(pso_list_);
++    pso_list_ = nullptr;
++    WriteShaderSeed();  // this run's shaders and pipelines, when a seed is being recorded
      if (ready_) {
          Flush();
          std::lock_guard lock(app::UiLock());
-@@ -726,6 +822,7 @@ void D3D12Backend::Submit(bool wait) {
+@@ -726,6 +827,7 @@ void D3D12Backend::Submit(bool wait) {
          f.alloc->Reset();
          f.garbage.clear();
          f.used = 0;
@@ -3112,7 +3119,7 @@ index 7945608..e64cbcd 100644
          f.srv = 0;
          view_sets_.clear();
          cl_->Reset(f.alloc.Get(), nullptr);
-@@ -763,9 +860,31 @@ D3D12Backend::Alloc D3D12Backend::Upload(uint64_t size, uint64_t align) {
+@@ -763,9 +865,31 @@ D3D12Backend::Alloc D3D12Backend::Upload(uint64_t size, uint64_t align) {
      Frame& f = CurrentFrame();
      g_perf.upload += size;
      uint64_t o = (f.used + align - 1) & ~(align - 1);
@@ -3145,7 +3152,7 @@ index 7945608..e64cbcd 100644
      }
      // too big for the ring: a buffer of its own, released with the frame
      g_perf.overflow++;
-@@ -815,6 +934,44 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
+@@ -815,6 +939,44 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
      targets_.erase(it);
  }
  
@@ -3190,7 +3197,7 @@ index 7945608..e64cbcd 100644
  // the host texture of a new target, at render scale or the extension's
  bool D3D12Backend::CreateTargetResource(Target& t, const Surface& s) {
      float sc = scale_;
-@@ -899,15 +1056,20 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
+@@ -899,15 +1061,20 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
      TargetSlot slot = FindTargetSlot(s, depth, alt);
      UpdateTargetUsed(slot.data);
      if (slot.sized) return &slot.it->second;
@@ -3216,7 +3223,7 @@ index 7945608..e64cbcd 100644
      t.data = slot.data;
      t.bytes = GuestPitch(slot.gw) * slot.gh;
      if (depth) t.bytes = slot.gw * slot.gh * 4;
-@@ -1129,15 +1291,229 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
+@@ -1129,15 +1296,371 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
      DrawFullScreen(EnsureBlitPipeline(o.rtv, o.over), cb.gpu, slot, si);
  }
  
@@ -3247,10 +3254,66 @@ index 7945608..e64cbcd 100644
 +    return off;
 +}
 +
++// The release's seed: shaders.seed and pipelines.seed beside the executable hold the compiled shaders and the list of
++// pipelines of a game played before the release was made. A new install then has every shader ready and makes the
++// pipelines while the title starts, so the first time something is drawn it is not left out for a few frames (the
++// character blinking out). The cache in the data folder comes first; what it lacks is read from the seed.
++// shaders.seed: a head (magic, the shader cache's version, count), then for each shader its hash, its size and its bytes.
++constexpr uint32_t kSeedMagic = 0x44535358;  // "XSSD"
++
++struct ShaderSeed {
++    std::vector<uint8_t> data;
++    std::unordered_map<uint64_t, std::pair<size_t, uint32_t>> at;  // hash: where in data, how long
++};
++
++const ShaderSeed& Seed() {
++    static const ShaderSeed seed = [] {
++        ShaderSeed s;
++        FILE* f = _wfopen((app::ExeDir() / "shaders.seed").c_str(), L"rb");
++        if (!f) return s;
++        std::fseek(f, 0, SEEK_END);
++        const long n = std::ftell(f);
++        std::fseek(f, 0, SEEK_SET);
++        if (n > 12 && n < (256l << 20)) {
++            s.data.resize(size_t(n));
++            if (fread(s.data.data(), 1, s.data.size(), f) != s.data.size()) s.data.clear();
++        }
++        fclose(f);
++        uint32_t head[3] = {};
++        if (s.data.size() > sizeof(head)) std::memcpy(head, s.data.data(), sizeof(head));
++        if (head[0] != kSeedMagic || head[1] != kShaderCacheVersion) {
++            s.data.clear();
++            return s;
++        }
++        size_t p = sizeof(head);
++        for (uint32_t i = 0; i < head[2] && p + 12 <= s.data.size(); i++) {
++            uint64_t hash;
++            uint32_t size;
++            std::memcpy(&hash, &s.data[p], 8);
++            std::memcpy(&size, &s.data[p + 8], 4);
++            p += 12;
++            if (!size || size > s.data.size() - p) break;  // cut short: what came before is kept
++            s.at[hash] = {p, size};
++            p += size;
++        }
++        LOGR("d3d12: the release's seed holds %zu compiled shaders", s.at.size());
++        return s;
++    }();
++    return seed;
++}
++
++bool LoadSeedShader(uint64_t hash, ComPtr<ID3DBlob>& code) {
++    const ShaderSeed& s = Seed();
++    auto it = s.at.find(hash);
++    if (it == s.at.end() || FAILED(D3DCreateBlob(it->second.second, &code))) return false;
++    std::memcpy(code->GetBufferPointer(), s.data.data() + it->second.first, it->second.second);
++    return true;
++}
++
 +bool LoadCachedShader(uint64_t hash, ComPtr<ID3DBlob>& code) {
 +    if (CacheOff()) return false;
 +    FILE* f = _wfopen(ShaderCacheFile(hash).c_str(), L"rb");
-+    if (!f) return false;
++    if (!f) return LoadSeedShader(hash, code);  // not on this PC yet: the release's
 +    uint32_t head[3] = {};
 +    bool ok = fread(head, sizeof(head), 1, f) == 1 && head[0] == kShaderCacheMagic && head[1] == kShaderCacheVersion &&
 +              head[2] > 0 && head[2] < (16u << 20) && SUCCEEDED(D3DCreateBlob(head[2], &code)) &&
@@ -3362,21 +3425,104 @@ index 7945608..e64cbcd 100644
 +    std::fflush(pso_list_);
 +}
 +
++// Making the seed: with a file named record-shaders.txt beside the executable (or XBE_SHADER_RECORD set), this PC's
++// shader cache and pipeline list are written there as shaders.seed and pipelines.seed, added to what a seed already
++// there holds: when the renderer starts, for the runs before, and when it closes, for this one. Played through the
++// game, the two files go in a release beside the executable.
++void WriteShaderSeed() {
++    std::error_code ec;
++    const std::filesystem::path exe = app::ExeDir(), cache = app::DataDir() / "cache";
++    if (!std::getenv("XBE_SHADER_RECORD") && !std::filesystem::exists(exe / "record-shaders.txt", ec)) return;
++    // shaders: the cache's files, then those of the seed already there that the cache lacks
++    std::vector<uint8_t> out(12);
++    std::unordered_set<uint64_t> have;
++    auto add = [&](uint64_t hash, const uint8_t* p, uint32_t n) {
++        if (!have.insert(hash).second) return;
++        const size_t at = out.size();
++        out.resize(at + 12 + n);
++        std::memcpy(&out[at], &hash, 8);
++        std::memcpy(&out[at + 8], &n, 4);
++        std::memcpy(&out[at + 12], p, n);
++    };
++    std::vector<uint8_t> buf;
++    for (std::filesystem::directory_iterator it(cache / "shaders", ec), end; !ec && it != end; it.increment(ec)) {
++        const std::filesystem::path p = it->path();
++        const std::string name = p.stem().string();
++        char* stop = nullptr;
++        const uint64_t hash = std::strtoull(name.c_str(), &stop, 16);
++        if (p.extension() != ".bin" || name.size() != 16 || *stop) continue;
++        FILE* f = _wfopen(p.c_str(), L"rb");
++        if (!f) continue;
++        uint32_t head[3] = {};
++        if (fread(head, sizeof(head), 1, f) == 1 && head[0] == kShaderCacheMagic && head[1] == kShaderCacheVersion &&
++            head[2] > 0 && head[2] < (16u << 20)) {
++            buf.resize(head[2]);
++            if (fread(buf.data(), 1, head[2], f) == head[2]) add(hash, buf.data(), head[2]);
++        }
++        fclose(f);
++    }
++    const ShaderSeed& old = Seed();
++    for (const auto& [hash, where] : old.at) add(hash, old.data.data() + where.first, where.second);
++    const uint32_t shader_head[3] = {kSeedMagic, kShaderCacheVersion, uint32_t(have.size())};
++    std::memcpy(out.data(), shader_head, sizeof(shader_head));
++    // pipelines: this PC's list, then the seed's; one whose shaders are in neither is left out
++    const uint32_t pso_head[3] = {kPsoListMagic, kPsoListVersion, uint32_t(sizeof(PsoKey))};
++    std::vector<PsoKey> keys;
++    std::unordered_set<uint64_t> listed;
++    for (const std::filesystem::path& from : {cache / "pipelines.bin", exe / "pipelines.seed"}) {
++        FILE* f = _wfopen(from.c_str(), L"rb");
++        if (!f) continue;
++        uint32_t h[3] = {};
++        if (fread(h, sizeof(h), 1, f) == 1 && !std::memcmp(h, pso_head, sizeof(pso_head))) {
++            PsoKey k;
++            while (keys.size() < kPsoListMax && fread(&k, sizeof(k), 1, f) == 1)
++                if (have.count(k.vs) && have.count(k.ps) && listed.insert(Hash(&k, sizeof(k))).second) keys.push_back(k);
++        }
++        fclose(f);
++    }
++    if (have.empty()) return;
++    // written beside its name and renamed, so a file cut short is never read
++    auto write = [&](const char* name, const void* a, size_t an, const void* b, size_t bn) {
++        std::filesystem::path file = exe / name, tmp = file;
++        tmp += ".tmp";
++        FILE* f = _wfopen(tmp.c_str(), L"wb");
++        if (!f) return false;
++        bool ok = fwrite(a, 1, an, f) == an && (!bn || fwrite(b, 1, bn, f) == bn);
++        fclose(f);
++        std::error_code e;
++        if (ok) std::filesystem::rename(tmp, file, e);
++        if (!ok || e) std::filesystem::remove(tmp, e);
++        return ok && !e;
++    };
++    const bool ok = write("shaders.seed", out.data(), out.size(), nullptr, 0) &&
++                    write("pipelines.seed", pso_head, sizeof(pso_head), keys.data(), keys.size() * sizeof(PsoKey));
++    LOGR("d3d12: seed %s beside the executable: %zu shaders in shaders.seed, %zu pipelines in pipelines.seed",
++         ok ? "written" : "could not be written", have.size(), keys.size());
++}
++
 +// Makes the pipelines of earlier runs again, in the background, from the shaders in the cache. A key whose shaders are
 +// no longer there (the shader generator changed) is dropped from the list.
 +void D3D12Backend::WarmPipelines() {
 +    if (CacheOff()) return;
++    WriteShaderSeed();
 +    std::filesystem::path file = CacheDir() / "pipelines.bin";
 +    std::vector<PsoKey> keys;
 +    const uint32_t head[3] = {kPsoListMagic, kPsoListVersion, uint32_t(sizeof(PsoKey))};
-+    if (FILE* f = _wfopen(file.c_str(), L"rb")) {
++    // this PC's own list, then the release's seed: pipelines.seed beside the executable, laid out the same
++    auto read = [&](const std::filesystem::path& from) {
++        FILE* f = _wfopen(from.c_str(), L"rb");
++        if (!f) return;
 +        uint32_t h[3] = {};
 +        if (fread(h, sizeof(h), 1, f) == 1 && !std::memcmp(h, head, sizeof(head))) {
 +            PsoKey k;
 +            while (keys.size() < kPsoListMax && fread(&k, sizeof(k), 1, f) == 1) keys.push_back(k);
 +        }
 +        fclose(f);
-+    }
++    };
++    read(file);
++    const size_t own = keys.size();
++    read(app::ExeDir() / "pipelines.seed");
++    size_t seeded = 0;
 +    std::vector<PsoKey> kept;
 +    for (const PsoKey& k : keys) {
 +        uint64_t h = Hash(&k, sizeof(k));
@@ -3395,6 +3541,7 @@ index 7945608..e64cbcd 100644
 +        if (!sh[0] || !sh[1]) continue;
 +        listed_.insert(h);
 +        kept.push_back(k);
++        if (size_t(&k - keys.data()) >= own) seeded++;
 +        AsyncJob j;
 +        j.hash = h;
 +        j.pso = j.warm = true;
@@ -3413,7 +3560,9 @@ index 7945608..e64cbcd 100644
 +        if (!kept.empty()) std::fwrite(kept.data(), sizeof(PsoKey), kept.size(), pso_list_);
 +        std::fflush(pso_list_);
 +    }
-+    if (!kept.empty()) LOGR("d3d12: %zu pipelines of earlier runs are made again in the background", kept.size());
++    if (!kept.empty())
++        LOGR("d3d12: %zu pipelines are made again in the background, %zu of earlier runs and %zu of the release's seed",
++             kept.size(), kept.size() - seeded, seeded);
 +}
 +
 +ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash,
@@ -3448,7 +3597,7 @@ index 7945608..e64cbcd 100644
      PerfScope perf_compile{g_perf.compile};
      g_perf.shaders++;
      HRESULT hr = D3DCompile(src.data(), src.size(), nullptr, nullptr, nullptr, entry, profile,
-@@ -1149,6 +1525,7 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
+@@ -1149,6 +1672,7 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
          return nullptr;
      }
      blobs_[hash] = code;
@@ -3456,7 +3605,7 @@ index 7945608..e64cbcd 100644
      return code.Get();
  }
  
-@@ -1350,16 +1727,33 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
+@@ -1350,16 +1874,33 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
      uint64_t h = Hash(&k, sizeof(k));
      auto it = psos_.find(h);
      if (it != psos_.end()) return it->second.Get();
@@ -3491,7 +3640,7 @@ index 7945608..e64cbcd 100644
      return pso.Get();
  }
  
-@@ -1587,6 +1981,72 @@ void D3D12Backend::ReleasePackTextures() {
+@@ -1587,6 +2128,72 @@ void D3D12Backend::ReleasePackTextures() {
      pack_textures_.clear();
  }
  
@@ -3564,7 +3713,7 @@ index 7945608..e64cbcd 100644
  ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTextures& stages) {
      TexInfo& info = stages.info[stage];
      D3D12_SHADER_RESOURCE_VIEW_DESC& sv = stages.sv[stage];
-@@ -1595,6 +2055,9 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1595,6 +2202,9 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      stages.rt[stage] = false;
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
@@ -3574,7 +3723,7 @@ index 7945608..e64cbcd 100644
      sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
      sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
      sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-@@ -1610,7 +2073,44 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1610,7 +2220,44 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      bool box = true;
      if (ext_) ext_->Sample(d.data, fi.depth, stage, alt, stages.k[stage], box);
      auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height) | alt);
@@ -3620,7 +3769,7 @@ index 7945608..e64cbcd 100644
          return BindTargetTexture(s, stage, d, tit->second, box, stages);
      }
      return BindGuestTexture(s, stage, d, fi, stages);
-@@ -1653,6 +2153,9 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
+@@ -1653,6 +2300,9 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
                                           : D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
          sd.ComparisonFunc = Cmp(s.rs[kRsShadowFunc]);
          sd.MaxAnisotropy = 0;
@@ -3630,7 +3779,7 @@ index 7945608..e64cbcd 100644
      }
      return sd;
  }
-@@ -1681,10 +2184,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
+@@ -1681,10 +2331,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
      if (vit != shader_src_.end()) {
          sh.vs_code = blobs_[vit->second].Get();
          sh.vh = vit->second;
@@ -3644,7 +3793,7 @@ index 7945608..e64cbcd 100644
      shader_src_[sh.vkey] = sh.vh;
  }
  
-@@ -1709,9 +2213,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
+@@ -1709,9 +2360,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
      if (pit != shader_src_.end()) {
          sh.ps_code = blobs_[pit->second].Get();
          sh.ph = pit->second;
@@ -3656,7 +3805,7 @@ index 7945608..e64cbcd 100644
      shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
  }
  
-@@ -1976,15 +2480,22 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -1976,15 +2627,22 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
      g_perf.draws++;
      if (cap_.file) CapStep(s.rt);
      if (DepthCopy(s)) return;
@@ -3681,7 +3830,7 @@ index 7945608..e64cbcd 100644
      // vertex shader
      DrawShaders sh = ClassifyShaders(s, a, count);
      if (sh.prog) EnsureProgramHash(s);
-@@ -2241,18 +2752,101 @@ void D3D12Backend::ResizeSwap() {
+@@ -2241,18 +2899,101 @@ void D3D12Backend::ResizeSwap() {
      GetClientRect(hwnd, &rc);
      uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
      uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
@@ -3785,7 +3934,7 @@ index 7945608..e64cbcd 100644
  void D3D12Backend::FinishCapture(const Surface& front) {
      CapStep(Surface{});
      if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
-@@ -2262,6 +2856,12 @@ void D3D12Backend::FinishCapture(const Surface& front) {
+@@ -2262,6 +3003,12 @@ void D3D12Backend::FinishCapture(const Surface& front) {
          D3D12_RESOURCE_STATES st = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          CapSave({.res = t.res.Get(), .state = &st, .fmt = t.fmt, .w = t.w, .h = t.h}, name);
      }
@@ -3798,7 +3947,7 @@ index 7945608..e64cbcd 100644
      fclose(cap_.file);
      cap_.file = nullptr;
      cap_tex_.clear();
-@@ -2290,7 +2890,7 @@ void D3D12Backend::UploadGammaRamp() {
+@@ -2290,7 +3037,7 @@ void D3D12Backend::UploadGammaRamp() {
      cl_->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
  }
  
@@ -3807,7 +3956,7 @@ index 7945608..e64cbcd 100644
      // 16:9 when the console reports a widescreen display, else 4:3
      bool wide = app::Widescreen();
      float aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
-@@ -2299,13 +2899,20 @@ void D3D12Backend::BlitFrame(Target& t) {
+@@ -2299,13 +3046,20 @@ void D3D12Backend::BlitFrame(Target& t) {
      float vw = std::min(w, h * aspect);
      float vh = vw / aspect;
      float uv[4] = {0, 0, 1, 1};
@@ -3830,7 +3979,7 @@ index 7945608..e64cbcd 100644
  }
  
  void D3D12Backend::RenderUi() {
-@@ -2326,10 +2933,14 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
+@@ -2326,10 +3080,14 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
      D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
      float black[4] = {0, 0, 0, 1};
      cl_->ClearRenderTargetView(rh, black, 0, nullptr);
@@ -3849,7 +3998,7 @@ index 7945608..e64cbcd 100644
      Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
  }
  
-@@ -2359,6 +2970,7 @@ void D3D12Backend::ResetFrame() {
+@@ -2359,6 +3117,7 @@ void D3D12Backend::ResetFrame() {
      f.alloc->Reset();
      f.garbage.clear();
      f.used = 0;
@@ -3857,7 +4006,7 @@ index 7945608..e64cbcd 100644
      f.srv = 0;
      cl_->Reset(f.alloc.Get(), nullptr);
      Begin();
-@@ -2423,6 +3035,8 @@ void D3D12Backend::ApplySettings() {
+@@ -2423,6 +3182,8 @@ void D3D12Backend::ApplySettings() {
          Flush();
          for (auto& [key, tg] : targets_) (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
          targets_.clear();
@@ -3866,7 +4015,7 @@ index 7945608..e64cbcd 100644
          scale_ = want;
          if (ext_) ext_->Reset(*this);
          bound_rt_ = bound_ds_ = nullptr;
-@@ -2663,6 +3277,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
+@@ -2663,6 +3424,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
  // the frame moves to another target: save the one it leaves
  void D3D12Backend::CapStep(const Surface& rt) {
      uint32_t d = rt.header ? mem::VirtualFromPhysical(rt.data) : 0;

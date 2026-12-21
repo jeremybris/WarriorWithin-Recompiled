@@ -36,6 +36,8 @@ little or no testing, and of the languages only English and German have been tri
   game drew it.
 - **No compile stutter** - compiled shaders and the list of pipelines are kept in `cache`, so only the first run
   makes them, in the background. `async_shaders = false` in `settings.toml` makes draws wait for them instead.
+  A release can also carry a seed, `shaders.seed` and `pipelines.seed` beside the exe: the shaders and pipelines of a
+  game played before the release, so that a first run has them ready too and nothing blinks out while it is made.
 - **Exit Game** - an entry added to the main menu and the pause menu that closes the game.
 - **Skip intro videos**.
 - **Keyboard controls** alongside controllers.
@@ -91,6 +93,16 @@ graphics card has not been done yet.
 - `recomplauncher.json` describes all of this to [RecompLauncher](https://recomplauncher.com). `release.bat` packs it
   at the top of `WarriorWithin-Recompiled-v<version>-Windows-x64.zip`, the version being the one in
   the `VERSION` file.
+
+## Shader seed
+
+`shaders.seed` and `pipelines.seed` beside the exe hold compiled shaders and the list of pipelines. The game reads
+from them what its own `cache` folder lacks and makes the pipelines while the title starts (Direct3D 12 only; the
+Vulkan renderer has no shader cache). To record them, put an empty file named `record-shaders.txt` beside the exe
+(or set the `XBE_SHADER_RECORD` environment variable) and play: each time the game starts and each time it closes,
+this PC's `cache` is written beside the exe as the two files, added to a seed already there. Copy them to the `seed`
+folder of this repository and `release.bat` packs them into the zip. A seed stays good until the SDK's shader
+generator changes; entries it no longer matches are skipped. `XBE_NO_SHADER_CACHE` turns the cache and the seed off.
 
 ## Building
 
