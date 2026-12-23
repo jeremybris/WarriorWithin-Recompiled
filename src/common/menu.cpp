@@ -214,6 +214,7 @@ void Defaults() {
     s.language = language;
     bloom::g_level = 2;
     bloom::g_soft_focus = true;
+    bloom::g_hud_opacity = 100;
     smaa::g_mode = 0;
     d3d::g_title_ramp = false;
     audio::SetOutputMode(s.audio_output);
@@ -271,6 +272,14 @@ void DrawPanel(double fps) {
         ImGui::TextColored(kDim, "On: shadows darkened as the console showed them, which can hide dark things");
         ImGui::TextColored(kDim, "Off: the picture as the game drew it");
         Heading("Game");
+        // in steps of 5%, so that keys and a controller cross it quickly
+        int hud = int(std::min(bloom::g_hud_opacity, 100u)) / 5;
+        const std::string hud_text = std::to_string(hud * 5) + "%%";
+        if (ImGui::SliderInt("HUD opacity", &hud, 0, 20, hud_text.c_str(), ImGuiSliderFlags_NoInput)) {
+            bloom::g_hud_opacity = uint32_t(std::clamp(hud, 0, 20) * 5);
+            other = true;
+        }
+        ImGui::TextColored(kDim, "The health and sand medallion. Hints and subtitles stay");
         // The first six in the game's own order: see sub_00031510 in src/game/hooks.cpp. The rest are placeholders for
         // languages the game was not made in, where it plays in English. The panel's font has Latin letters only.
         static const char* const kLanguageNames[] = {

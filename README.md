@@ -21,6 +21,8 @@ little or no testing, and of the languages only English and German have been tri
 
 - **Recomp settings panel** - F1, BACK + START, or the Recomp entry added to the game's own Options menu. Its Default
   button puts every setting back to what a new install has.
+- **HUD opacity** - fades the health and sand medallion, from 100% (as the game draws it) to 0% (hidden). Hints,
+  subtitles and menus are left alone.
 - **Language** - English, French, Spanish, Italian, German or Dutch, as far as your copy of the game has them. The
   game reads it when it starts. Portuguese, Russian, Chinese, Japanese and Korean are listed as placeholders: the
   game was not made in them and plays in English.

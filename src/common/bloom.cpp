@@ -15,6 +15,7 @@
 // A second effect follows the bloom, a soft focus: S is halved to 320x240, 160x120 and 80x60 in targets of their own,
 // blurred, and the 160x120 picture is blended over S by alpha (SRC_ALPHA, INV_SRC_ALPHA), for a hazy look.
 // soft_focus = false leaves that last draw out and the picture stays sharp.
+// hud_opacity fades the HUD (the medallion with health, sand and time powers), which the game draws last: see Hud.
 // Nothing here knows the atlas's address: it is the 640 wide target, without a depth buffer, that the game draws
 // into with screen space quads carrying four sets of texture coordinates (the blur's taps).
 // (The Vulkan renderer runs these hooks too; the anti-aliasing pass, smaa.cpp, is Direct3D 12 only.)
@@ -31,6 +32,7 @@
 namespace bloom {
 uint32_t g_level = 2;
 bool g_soft_focus = true;
+uint32_t g_hud_opacity = 100;
 
 namespace {
 
@@ -58,11 +60,24 @@ bool SoftFocus(const gpu::State& s) {
     return (d.width == 320 && d.height == 240) || (d.width == 160 && d.height == 120) || (d.width == 80 && d.height == 60);
 }
 
+// A piece of the HUD: once the frame is finished, vertex program draws without a depth test that blend a paletted
+// picture over it. The menus are plain screen space quads (FVF), and what covers the screen (the shade behind the
+// pause menu) has no palette. The font's 512x256 picture is left out: hints and subtitles are for reading.
+bool Hud(const gpu::State& s) {
+    if (s.rs[gpu::kRsZEnable] || !(s.vs_handle & 1) || s.ps || !s.textures[0] || !s.simple[0x304 / 4]) return false;
+    uint32_t w = 0, h = 0;
+    gpu::SurfaceSize(s.rt, w, h);
+    if (w != 640 || h != 480) return false;
+    gpu::TextureDesc d{};
+    return gpu::Describe(s.textures[0], d) && d.format == 0x0B && d.width < 512;
+}
+
 enum class Kind { Other, Chain, Add };
 
 class Bloom : public gpu::Extension {
 public:
     bool Settings() override {
+        finished_ = false;
         // off and original share a size
         const uint32_t size = g_level == 3 ? 4 : g_level == 2 ? 2 : 1;
         const bool changed = size_ && size != size_;
@@ -70,6 +85,15 @@ public:
         return changed;
     }
     bool SkipDraw(const gpu::State& s) override {
+        const uint32_t opacity = g_hud_opacity;  // the panel can change it meanwhile
+        gpu::g_draw_fade = 1;
+        if (FourTapQuad(s)) finished_ = true;
+        if (opacity < 100 && finished_ && Hud(s)) {
+            LOG_FIRST(1, "hud: found its draws, opacity %u%%", opacity);
+            kind_ = Kind::Other;
+            gpu::g_draw_fade = float(opacity) / 100;
+            return !opacity;
+        }
         if (SoftFocus(s)) {
             LOG_FIRST(1, "soft focus: found the draw that lays it over the scene");
             kind_ = Kind::Other;
@@ -145,6 +169,7 @@ private:
     uint32_t atlas_ = 0;  // where the atlas's pixels are in the console's memory
     uint32_t size_ = 0;
     bool made_copy_ = false;
+    bool finished_ = false;  // this frame's post processing has begun: the HUD follows it
 };
 
 }  // namespace

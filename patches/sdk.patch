@@ -2701,7 +2701,7 @@ index 2f19baa..d8f83fd 100644
  #define X86_TRACED_FUNC(name, impl, va)                                       \
      extern "C" void name##_traced(X86Context& __restrict ctx, uint8_t* base) { \
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
-index 88d8079..d959855 100644
+index 88d8079..73a2630 100644
 --- a/runtime/gpu/backend_common.cpp
 +++ b/runtime/gpu/backend_common.cpp
 @@ -5,7 +5,9 @@
@@ -2732,7 +2732,15 @@ index 88d8079..d959855 100644
      if (!stages.rt[i]) return;
      float k = stages.k[i];
      // a 3 console texel box per tap keeps the console chain's glow width and brightness
-@@ -745,12 +754,21 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
+@@ -521,6 +530,7 @@ void FillLightConstants(const State& s, const FixedKey& fk, DrawConstants& c) {
+ void FillDepthConstants(const State& s, const DrawShaders& sh, const PsoKey& k, DrawConstants& c) {
+     bool offset = OffsetsPolygons(s, Topology(k.topo));
+     float units = offset ? Bits(SimpleState(s, kMDepthOffset)) : 0;
++    c.zparams[3] = g_draw_fade < 1 ? g_draw_fade : 0;  // read by the faded shaders alone
+     if (s.rs[kRsZEnable] != kZUseW) {
+         c.zparams[2] = units / s.zscale;
+         return;
+@@ -745,12 +755,21 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
      }
  }
  
@@ -2755,7 +2763,7 @@ index 88d8079..d959855 100644
          fwrite(src.data(), 1, src.size(), f);
          fclose(f);
      }
-@@ -760,14 +778,14 @@ void CaptureShader(CaptureLog& cap, const char* kind, uint64_t key, const std::s
+@@ -760,14 +779,14 @@ void CaptureShader(CaptureLog& cap, const char* kind, uint64_t key, const std::s
  }  // namespace
  
  void StartCapture(CaptureLog& cap) {
@@ -2774,7 +2782,7 @@ index 88d8079..d959855 100644
      cap.i = cap.rt = 0;
      cap.seen.clear();
      cap.shaders.clear();
-@@ -776,10 +794,11 @@ void StartCapture(CaptureLog& cap) {
+@@ -776,10 +795,11 @@ void StartCapture(CaptureLog& cap) {
  void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const PsoKey& k, const DrawConstants& c) {
      fprintf(cap.file,
              "%04u draw rt %08X ds %08X prim %u count %u vs %08X ps %08X blend %u %X %X zen %u %X zwrite %u "
@@ -2789,7 +2797,7 @@ index 88d8079..d959855 100644
  }
  
  // small draws: their inputs and constants; then ends the draw's line
-@@ -796,7 +815,7 @@ void CaptureShaders(CaptureLog& cap, const State& s, const Assembled& a, const D
+@@ -796,7 +816,7 @@ void CaptureShaders(CaptureLog& cap, const State& s, const Assembled& a, const D
  
  // BITMAPFILEHEADER and BITMAPINFOHEADER, top down 32 bit
  void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t>& px, uint32_t w, uint32_t h) {
@@ -2798,7 +2806,7 @@ index 88d8079..d959855 100644
      if (!f) return;
      uint8_t hd[kBmpHeaderBytes] = {'B', 'M'};
      auto put = [&](int o, uint32_t v) { std::memcpy(hd + o, &v, 4); };
-@@ -813,7 +832,42 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
+@@ -813,7 +833,42 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
      fclose(f);
  }
  
@@ -2842,7 +2850,7 @@ index 88d8079..d959855 100644
  
  std::unique_ptr<Backend> CreateRenderer(app::Renderer setting) {
      switch (Renderer(setting)) {
-@@ -884,5 +938,6 @@ float SdrWhiteNits(HMONITOR mon) {
+@@ -884,5 +939,6 @@ float SdrWhiteNits(HMONITOR mon) {
      }
      return kDefaultPaperNits;
  }
@@ -4151,7 +4159,7 @@ index d06532d..7b1b88e 100644
              Batch* b;
              {
 diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
-index 2bd0667..6c3fe61 100644
+index 2bd0667..6b4afd8 100644
 --- a/runtime/gpu/shaders.cpp
 +++ b/runtime/gpu/shaders.cpp
 @@ -74,7 +74,9 @@ int mac_arl(float v) { return (int)floor(v + 1e-3); }
@@ -4214,7 +4222,16 @@ index 2bd0667..6c3fe61 100644
      return t.SampleCmpLevelZero(s, uv, )" + r + R"().xxxx;
  }
  )";
-@@ -994,7 +1008,7 @@ std::string PixelHlsl(const PixelKey& k) {
+@@ -641,6 +655,8 @@ PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
+     k.flat = s.simple[kMShadeMode >> 2] == 0x1D00;  // D3DSHADE_FLAT
+     k.two_sided = s.rs[kRsTwoSidedLighting] != 0;
+     k.alphatest = s.simple[kMAlphaTestEnable >> 2] != 0;
++    // blended by its alpha the draw fades with that, added as it is (source factor ONE) with its colour
++    if (g_draw_fade < 1) k.alphatest |= s.simple[0x344 >> 2] == 0x302 ? 2 : 4;
+     if (s.ps) {
+         const uint32_t* d = s.ps->def;
+         k.programmable = 1;
+@@ -994,7 +1010,7 @@ std::string PixelHlsl(const PixelKey& k) {
              std::string cube;
              if (t.shadow)
                  body += F("float4 t%d = shadow(tex%d, smp%d, ", i, i, i) + TexUv(t, i, F("tc%d.xy / tc%d.w", i, i)) +
@@ -4223,6 +4240,51 @@ index 2bd0667..6c3fe61 100644
              else if (t.kind == kTex2D && (t.flags & kTexWide))
                  body += F("float4 t%d = spreadtap(tex%d, smp%d, %s, spread[%d], %s);\n", i, i, i, uv.c_str(), i, Hooks().ReadScale(t).c_str());
              else if (t.kind == kTex2D) body += F("float4 t%d = tex%d.Sample(smp%d, %s);\n", i, i, i, uv.c_str());
+@@ -1011,8 +1027,11 @@ std::string PixelHlsl(const PixelKey& k) {
+         body += "cur.rgb = saturate(cur.rgb + v1.rgb);\n";
+         body += "float4 outc = float4(lerp(fogin.rgb, cur.rgb, fogin.a), cur.a);\n";
+     }
+-    if (k.alphatest) body += "alphatest(outc.a);\n";
+-    body += Hooks().Output() + "return outc;\n}\n";
++    if (k.alphatest & 1) body += "alphatest(outc.a);\n";
++    body += Hooks().Output();
++    if (k.alphatest & 2) body += "outc.a *= zparams.w;\n";
++    if (k.alphatest & 4) body += "outc.rgb *= zparams.w;\n";
++    body += "return outc;\n}\n";
+     s += body;
+     return k.quad ? QuadHlsl(std::move(s)) : s;
+ }
+diff --git a/runtime/gpu/shaders.h b/runtime/gpu/shaders.h
+index 08d9bff..4909677 100644
+--- a/runtime/gpu/shaders.h
++++ b/runtime/gpu/shaders.h
+@@ -33,7 +33,8 @@ struct PixelKey {
+     uint32_t flat = 0, two_sided = 0;
+     uint32_t proj = 0;       // fixed function: bit per stage sampled at coordinates divided by w
+     uint32_t quad = 0;       // a screen quad: QuadHlsl
+-    uint32_t alphatest = 0;  // alpha test on: only then may the shader discard, which turns off early depth tests
++    uint32_t alphatest = 0;  // alpha test on: only then may the shader discard, which turns off early depth tests;
++                             // bits 1 and 2: g_draw_fade scales the draw's alpha, its colour
+     bool operator==(const PixelKey& o) const;
+ };
+ 
+@@ -80,6 +81,7 @@ struct ShaderHooks {
+     virtual std::string Output() const;
+ };
+ inline const ShaderHooks* g_shader_hooks = nullptr;
++inline float g_draw_fade = 1;  // opacity of the current draw, set by an extension's SkipDraw; 1 leaves it alone
+ inline bool g_reversed_depth = false;  // the renderer stores depth reversed: shadow compares turn r with it
+ 
+ // the constant buffer layout both stages share, register b1
+@@ -104,7 +106,7 @@ struct DrawConstants {
+     float amb[4];        // D3DRS_AMBIENT
+     float lt[8][7][4];   // per light: diffuse, specular, ambient, position range, direction falloff, attenuation, cos theta/2 phi/2
+     float rtshift[4];    // per kTexTarget stage: host pixels its reads move along x and y, negative up and left
+-    float zparams[4];    // ReversedDepthHlsl: a w buffer's scale (0 for a z buffer), its far w, the polygon offset
++    float zparams[4];    // ReversedDepthHlsl: a w buffer's scale (0 for a z buffer), its far w, the polygon offset; g_draw_fade
+ };
+ 
+ }  // namespace gpu
 diff --git a/runtime/gpu/spirv.cpp b/runtime/gpu/spirv.cpp
 index 4489d82..f9cb278 100644
 --- a/runtime/gpu/spirv.cpp

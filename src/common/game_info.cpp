@@ -29,6 +29,7 @@ const app::GameInfo app::kGame = {
                 {"skip_opening_cinematic", &menu::Opt().skip_opening, nullptr},
                 {"bloom", nullptr, &bloom::g_level},
                 {"soft_focus", &bloom::g_soft_focus, nullptr},
+                {"hud_opacity", nullptr, &bloom::g_hud_opacity},
                 {"anti_aliasing", nullptr, &smaa::g_mode},
                 {"console_contrast", &d3d::g_title_ramp, nullptr}},  // game settings kept in the settings file
     .load = nullptr,                      // reads more from the settings file's toml::table
