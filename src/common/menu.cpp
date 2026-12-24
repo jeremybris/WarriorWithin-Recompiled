@@ -18,8 +18,10 @@
 #include "app/app.h"
 #include "audio/audio.h"
 #include "bloom.h"
+#include "gpu/backend.h"
 #include "smaa.h"
 #include "watchdog.h"
+#include "wide.h"
 #include "xdk/d3d8.h"
 #include "kernel/kernel.h"
 #include "xdk/d3d8.h"
@@ -124,7 +126,7 @@ bool DrawDisplay(app::Settings& s) {
         }
         ImGui::EndCombo();
     }
-    static const char* const kAspectNames[] = {"Auto (by resolution)", "Off (4:3)", "On (16:9)"};
+    static const char* const kAspectNames[] = {"Auto (fills the screen)", "Off (4:3)", "16:9"};
     changed |= Choice("Widescreen", s.aspect, kAspectNames, 3);
     return changed;
 }
@@ -165,6 +167,7 @@ bool DrawDisplay(app::Settings& s) {
 bool DrawGraphics(app::Settings& s) {
     bool changed = false;
     Heading("Graphics");
+    changed |= extras::RendererRow();
     int percent = int(s.render_percent);
     if (ImGui::SliderInt("Render scale", &percent, 50, 200, "%d%%")) {
         s.render_percent = uint32_t(std::clamp(percent / 25 * 25, 50, 200));
@@ -219,8 +222,69 @@ void Defaults() {
     d3d::g_title_ramp = false;
     audio::SetOutputMode(s.audio_output);
     Opt() = Options{};
+    extras::Defaults();
     app::Save();
     app::ApplyDisplay();
+}
+
+bool DrawEffects() {
+    bool other = false;
+    static const char* const kBloomNames[] = {"Off", "Original", "High", "Very High"};
+    if (bloom::g_level > 3) bloom::g_level = 2;
+    other |= Choice("Bloom", bloom::g_level, kBloomNames, 4);
+    ImGui::TextColored(kDim, "The glow around fire and bright things: at the console's resolution,");
+    ImGui::TextColored(kDim, "or at twice (High) and four times (Very High) that");
+    other |= ImGui::Checkbox("Soft focus", &bloom::g_soft_focus);
+    ImGui::TextColored(kDim, "A blurred copy of the picture laid over it, for a hazy look. Off: sharp");
+#ifdef _WIN32
+    static const bool d3d12 = gpu::Renderer(app::Get().renderer) == app::Renderer::D3D12;  // as the game started
+    ImGui::BeginDisabled(!d3d12);
+    static const char* const kAaNames[] = {"Off", "SMAA"};
+    if (smaa::g_mode > 1) smaa::g_mode = 1;
+    other |= Choice("Anti-aliasing", smaa::g_mode, kAaNames, 2);
+    ImGui::TextColored(kDim, "SMAA smooths jagged edges over the finished picture, at very little cost");
+    if (!d3d12) ImGui::TextColored(kDim, "It needs the Direct3D 12 renderer");
+    ImGui::EndDisabled();
+#endif
+    other |= ImGui::Checkbox("Console contrast", &d3d::g_title_ramp);
+    ImGui::TextColored(kDim, "On: shadows darkened as the console showed them, which can hide dark things");
+    ImGui::TextColored(kDim, "Off: the picture as the game drew it");
+    return other;
+}
+
+bool DrawView() {
+    Heading("Camera");
+    bool other = extras::CameraRows();
+    Heading("HUD");
+    other |= extras::HudRows();
+    // in steps of 5%, so that keys and a controller cross it quickly
+    int hud = int(std::min(bloom::g_hud_opacity, 100u)) / 5;
+    const std::string hud_text = std::to_string(hud * 5) + "%%";
+    if (ImGui::SliderInt("HUD opacity", &hud, 0, 20, hud_text.c_str(), ImGuiSliderFlags_NoInput)) {
+        bloom::g_hud_opacity = uint32_t(std::clamp(hud, 0, 20) * 5);
+        other = true;
+    }
+    ImGui::TextColored(kDim, "The health and sand medallion. Hints and subtitles stay");
+    return other;
+}
+
+bool DrawGame(app::Settings& s) {
+    Heading("Game");
+    bool other = extras::FilmRows();
+    // The first six in the game's own order: see sub_00031510 in src/game/hooks.cpp. The rest are placeholders for
+    // languages the game was not made in, where it plays in English. The panel's font has Latin letters only.
+    static const char* const kLanguageNames[] = {
+        "English", "Fran\xC3\xA7" "ais", "Espa\xC3\xB1ol", "Italiano", "Deutsch", "Nederlands",
+        "Portugu\xC3\xAAs (n/a)", "Russian (n/a)", "Chinese (n/a)",
+        "Japanese (n/a)", "Korean (n/a)"};
+    constexpr uint32_t kLanguageCount = sizeof(kLanguageNames) / sizeof(kLanguageNames[0]);
+    if (s.language >= kLanguageCount) s.language = 0;
+    other |= Choice("Language", s.language, kLanguageNames, kLanguageCount);
+    if (s.language > 5) ImGui::TextColored(kDim, "Not in the game, which plays in English");
+    ImGui::TextColored(kDim, "Read when the game starts: restart to change");
+    other |= ImGui::Checkbox("Skip intro videos", &Opt().skip_intros);
+    other |= ImGui::Checkbox("Skip the opening cinematic", &Opt().skip_opening);
+    return other;
 }
 
 void DrawPanel(double fps) {
@@ -233,7 +297,7 @@ void DrawPanel(double fps) {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(em * 0.4f, em * 0.25f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(em * 0.5f, em * 0.4f));
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(io.DisplaySize.x * 0.92f, em * 30), 0));
+    ImGui::SetNextWindowSize(ImVec2(std::min(io.DisplaySize.x * 0.92f, em * 36), 0));
     constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                                         ImGuiWindowFlags_NoCollapse;
@@ -245,55 +309,33 @@ void DrawPanel(double fps) {
         ImGui::TextColored(kHeading, "RECOMP SETTINGS");
         ImGui::SameLine();
         ImGui::TextColored(kDim, "  %.0f fps", fps);
-        ImGui::PushItemWidth(em * 14);
+        ImGui::PushItemWidth(em * 16);
+        ImGui::PushTextWrapPos(0);  // the notes under a setting stay inside the panel
         app::Settings& s = app::Get();
-        bool display = DrawDisplay(s);
-        // HDR output and the anti-aliasing pass are the Direct3D 12 renderer's: Linux, drawn by Vulkan, leaves them out
+        bool display = false, other = false;
+        static const char* const kTabs[] = {"Picture", "Graphics", "Camera, HUD", "Game"};
+        switch (extras::PanelTabs(kTabs, 4, ImGui::GetContentRegionAvail().x)) {
+            case 0:
+                display = DrawDisplay(s);
+                // HDR output and the anti-aliasing pass are the Direct3D 12 renderer's: Linux, drawn by Vulkan, leaves
+                // them out
 #ifdef _WIN32
-        bool other = DrawHdr(s);
-#else
-        bool other = false;
+                other |= DrawHdr(s);
 #endif
-        other |= DrawGraphics(s);
-        static const char* const kBloomNames[] = {"Off", "Original", "High", "Very High"};
-        if (bloom::g_level > 3) bloom::g_level = 2;
-        other |= Choice("Bloom", bloom::g_level, kBloomNames, 4);
-        ImGui::TextColored(kDim, "The glow around fire and bright things: at the console's resolution,");
-        ImGui::TextColored(kDim, "or at twice (High) and four times (Very High) that");
-        other |= ImGui::Checkbox("Soft focus", &bloom::g_soft_focus);
-        ImGui::TextColored(kDim, "A blurred copy of the picture laid over it, for a hazy look. Off: sharp");
-#ifdef _WIN32
-        static const char* const kAaNames[] = {"Off", "SMAA"};
-        if (smaa::g_mode > 1) smaa::g_mode = 1;
-        other |= Choice("Anti-aliasing", smaa::g_mode, kAaNames, 2);
-        ImGui::TextColored(kDim, "SMAA smooths jagged edges over the finished picture, at very little cost");
-#endif
-        other |= ImGui::Checkbox("Console contrast", &d3d::g_title_ramp);
-        ImGui::TextColored(kDim, "On: shadows darkened as the console showed them, which can hide dark things");
-        ImGui::TextColored(kDim, "Off: the picture as the game drew it");
-        Heading("Game");
-        // in steps of 5%, so that keys and a controller cross it quickly
-        int hud = int(std::min(bloom::g_hud_opacity, 100u)) / 5;
-        const std::string hud_text = std::to_string(hud * 5) + "%%";
-        if (ImGui::SliderInt("HUD opacity", &hud, 0, 20, hud_text.c_str(), ImGuiSliderFlags_NoInput)) {
-            bloom::g_hud_opacity = uint32_t(std::clamp(hud, 0, 20) * 5);
-            other = true;
+                break;
+            case 1:
+                other |= DrawGraphics(s);
+                other |= DrawEffects();
+                break;
+            case 2:
+                other |= DrawView();
+                break;
+            default:
+                other |= DrawGame(s);
         }
-        ImGui::TextColored(kDim, "The health and sand medallion. Hints and subtitles stay");
-        // The first six in the game's own order: see sub_00031510 in src/game/hooks.cpp. The rest are placeholders for
-        // languages the game was not made in, where it plays in English. The panel's font has Latin letters only.
-        static const char* const kLanguageNames[] = {
-            "English", "Fran\xC3\xA7" "ais", "Espa\xC3\xB1ol", "Italiano", "Deutsch", "Nederlands",
-            "Portugu\xC3\xAAs (n/a)", "Russian (n/a)", "Chinese (n/a)",
-            "Japanese (n/a)", "Korean (n/a)"};
-        constexpr uint32_t kLanguageCount = sizeof(kLanguageNames) / sizeof(kLanguageNames[0]);
-        if (s.language >= kLanguageCount) s.language = 0;
-        other |= Choice("Language", s.language, kLanguageNames, kLanguageCount);
-        if (s.language > 5) ImGui::TextColored(kDim, "Not in the game, which plays in English");
-        ImGui::TextColored(kDim, "Read when the game starts: restart to change");
-        other |= ImGui::Checkbox("Skip intro videos", &Opt().skip_intros);
-        other |= ImGui::Checkbox("Skip the opening cinematic", &Opt().skip_opening);
+        ImGui::PopTextWrapPos();
         ImGui::PopItemWidth();
+        if (extras::PanelClosed()) g_open = false;
         if (display || other) app::Save();
         if (display) app::ApplyDisplay();
         ImGui::Spacing();
@@ -302,7 +344,7 @@ void DrawPanel(double fps) {
         ImGui::SameLine();
         if (ImGui::Button("Default")) Defaults();
         ImGui::SameLine();
-        ImGui::TextColored(kDim, "F1 or BACK + START  Applied at once");
+        ImGui::TextColored(kDim, "LB / RB: page   B: close   Applied at once");
     }
     ImGui::End();
     ImGui::PopStyleVar(4);
@@ -382,7 +424,9 @@ void Draw(double fps) {
     bool wide = app::Widescreen();
     *static_cast<uint8_t*>(kernel::HostPtr(kGameWidescreen)) = wide ? 1 : 0;
     // the game leaves most of its 2D (logo, menus, HUD) at 4:3 coordinates: keep their shape on the wider frame
-    d3d::State().squeeze_x = wide ? 0.75f : 1.0f;
+    extras::WideFrame(app::Get().aspect == 0);
+    d3d::State().squeeze_x = 1 / extras::Wider();
+    extras::DrawPrompt();
     ImGui::GetIO().MouseDrawCursor = g_open || g_ask_exit;
     if (g_ask_exit) DrawExitQuestion();
     else if (g_open) DrawPanel(fps);

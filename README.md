@@ -20,16 +20,24 @@ little or no testing, and of the languages only English and German have been tri
 ## Features
 
 - **Recomp settings panel** - F1, BACK + START, or the Recomp entry added to the game's own Options menu. Its Default
-  button puts every setting back to what a new install has.
+  button puts every setting back to what a new install has. On a controller, LB and RB change the page and B closes it.
 - **HUD opacity** - fades the health and sand medallion, from 100% (as the game draws it) to 0% (hidden). Hints,
   subtitles and menus are left alone.
 - **Language** - English, French, Spanish, Italian, German or Dutch, as far as your copy of the game has them. The
   game reads it when it starts. Portuguese, Russian, Chinese, Japanese and Korean are listed as placeholders: the
   game was not made in them and plays in English.
-- **Display** - fullscreen, borderless or windowed at any resolution, with widescreen (16:9) support.
+- **Display** - fullscreen, borderless or windowed at any resolution.
+- **Widescreen** - the picture fills the screen whatever its shape, 16:9 to 32:9. The height is what a 4:3 television
+  shows and the sides gain what there is room for. The game's own 16:9 mode zooms the camera out instead.
+- **Camera** - field of view (80 to 140%), speed (20 to 100% of the game's own, which its camera does not go past) and
+  inversion.
+- **HUD layout and size** - at the edges of a wide picture or where a 4:3 television has it, 50 to 150%.
+- **Hold to skip films** - hold A, B or Start for a moment to skip any film; a stray press does not lose it.
+- **Fast loading** - a loading screen closes once the level is loaded, not when its film has run out: about half a second
+  instead of seven. Off: as on the console.
 - **HDR** - HDR10 output with paper white and peak brightness sliders (Direct3D 12, with Windows HDR on).
 - **High frame rates** - 60, 120, 144 fps or more instead of the console's 30.
-- **Graphics** - render scale, vertical sync, frame rate cap and anisotropic filtering.
+- **Graphics** - Direct3D 12 or Vulkan (without HDR and anti-aliasing), from the next start; render scale, vertical sync, frame rate cap and anisotropic filtering.
 - **Bloom** - Off, Original (the console's resolution), High (twice that, the default) or Very High (four times).
 - **Soft focus** - on or off: the blurred copy of the picture the game lays over itself.
 - **Anti-aliasing** - Off or [SMAA](https://github.com/iryoku/smaa) (its source and licence: `third_party/smaa`),

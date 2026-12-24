@@ -4,6 +4,7 @@
 
 #include "game_menu.h"
 #include "menu.h"
+#include "wide.h"
 #include "app/app.h"
 
 #include <windows.h>
@@ -82,6 +83,7 @@ void Pad(int port, input::Pad& p) {
         if (Down(k.vk)) p.buttons |= k.button;
     for (const AnalogKey& k : kAnalogKeys)
         if (Down(k.vk)) p.analog[k.slot] = 0xFF;
+    extras::ScriptPad(port, p);
     // a stick the keys push wins over the controller's; Ctrl walks
     bool slow = Down(VK_CONTROL);
     int16_t lx = Axis('A', 'D', slow), ly = Axis('S', 'W', slow);
@@ -112,6 +114,8 @@ void Pad(int port, input::Pad& p) {
     a_down = a;
     b_down = b;
     if (entry) p.analog[kA] = 0;  // the game has nothing behind that button
+    if (menu::Open()) extras::PanelPad(p);
+    extras::Pad(port, p);
     // while the panel is up the game sees an idle controller, and after it until everything is let go: the press
     // that closed the panel is not one for the game
     bool held = p.buttons != 0;

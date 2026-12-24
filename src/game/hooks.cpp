@@ -11,6 +11,7 @@
 
 #include "../common/game_menu.h"
 #include "../common/menu.h"
+#include "../common/wide.h"
 #include "app/app.h"
 #include "core/log.h"
 #include "kernel/memory.h"
@@ -348,3 +349,59 @@ X86_FUNC(sub_00031510) {
     std::memcpy(HostPtr(info + 4), &language, 4);
     LOG_FIRST(1, "game: language %u", language);
 }
+
+// ---- the features shared by the three ports (src/common/extras.h, src/common/wide.h)
+namespace extras {
+static bool Centred(uint32_t slot) { return slot >= 0x19 && slot <= 0x1D; }
+const Game kGame = {
+    .view = 0x91F1B8, .cam = 0xE0, .held = 0x91EF5C, .playing = 0x91EC84, .loop = 0x59A4BC,
+    .slots = 64, .centred = Centred, .stretched = false, .edge = 288, .margin = 0, .stick_from = 0.45f,
+};
+const WideGame kWide = {.flag = 0x945678, .shapes = 0x5A2978, .hud_angle = 0x586E94, .hud_scale = 0x586E90};
+}  // namespace extras
+
+// The original of a hook as a function to pass on. Not its address: on Linux that is empty here, as the functions of
+// the game code library are found when first called, after the library is loaded.
+#define ORIGINAL(name) [](X86Context& c, uint8_t* b) { __imp__##name(c, b); }
+
+// sub_00056BD0 sets a view up for drawing: the camera at edi is copied into the view, then its projection is set
+X86_EXTERN_FUNC(__imp__sub_00056BD0);
+X86_FUNC(sub_00056BD0) { extras::SetUpView(ctx, base, ctx.edi, ORIGINAL(sub_00056BD0)); }
+// the projection, the camera at [esp+4], and the culling planes, the camera in esi
+X86_EXTERN_FUNC(__imp__sub_000C3310);
+X86_FUNC(sub_000C3310) { extras::Project(ctx, base, ORIGINAL(sub_000C3310)); }
+X86_EXTERN_FUNC(__imp__sub_00397AF0);
+X86_FUNC(sub_00397AF0) { extras::Planes(ctx, base, ORIGINAL(sub_00397AF0)); }
+
+// sub_00031AF0 runs once a frame while a film plays, and asks sub_000D60F0 (button in ecx, pad in edx) whether A or
+// Start was pressed, or B in the films seen from the game's extras. With "Hold to skip films" the answer is whether
+// one was held long enough.
+X86_EXTERN_FUNC(__imp__sub_00031AF0);
+X86_FUNC(sub_00031AF0) {
+    extras::MovieFrame();
+    __imp__sub_00031AF0(ctx, base);
+}
+X86_EXTERN_FUNC(__imp__sub_000D60F0);
+X86_FUNC(sub_000D60F0) {
+    const uint32_t asked_from = R32(ctx.esp);
+    if (extras::g_hold_to_skip && (asked_from == 0x31CE5 || asked_from == 0x31CF5 || asked_from == 0x31D0B)) {
+        Return(ctx, extras::SkipAnswer() ? 1 : 0, 0);
+        return;
+    }
+    __imp__sub_000D60F0(ctx, base);
+}
+
+// sub_003B6370 draws the HUD: 64 elements at +0x14 of the group in its first argument
+X86_EXTERN_FUNC(__imp__sub_003B6370);
+X86_FUNC(sub_003B6370) {
+    if (R32(ctx.esp + 4)) extras::DrawHud(ctx, 0x3B41D0);
+    else __imp__sub_003B6370(ctx, base);
+}
+
+// the level is loaded, and the main thread waits for the loading screen's thread to end
+X86_EXTERN_FUNC(__imp__sub_000BE2D0);
+X86_FUNC(sub_000BE2D0) { extras::LoadingDone(ctx, base, ORIGINAL(sub_000BE2D0)); }
+
+// a stick as the scripts read it, -1 to 1 across and up, to [esi]
+X86_EXTERN_FUNC(__imp__sub_000D5760);
+X86_FUNC(sub_000D5760) { extras::StickValue(ctx, base, ctx.esi, 0x5E339C, ORIGINAL(sub_000D5760)); }

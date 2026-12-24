@@ -191,10 +191,17 @@ index 1d3bbdb..9b67426 100644
 +endfunction()
 +endif()
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 9c1f9e5..beae01e 100644
+index 9c1f9e5..7938363 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
-@@ -14,6 +14,9 @@ struct Pad;
+@@ -1,4 +1,6 @@
+ #pragma once
++#include <algorithm>
++#include <atomic>
+ #include <cstdint>
+ #include <filesystem>
+ #include <mutex>
+@@ -14,6 +16,9 @@ struct Pad;
  namespace app {
  
  enum class DisplayMode : uint32_t { Fullscreen, Borderless, Windowed };
@@ -204,7 +211,7 @@ index 9c1f9e5..beae01e 100644
  inline constexpr uint32_t kFpsCapRefresh = 1;  // fps_cap: the monitor's refresh rate
  
  // what draws the frame
-@@ -27,10 +30,16 @@ Renderer DefaultRenderer();  // Vulkan on Wine and Proton, Direct3D 12 where it
+@@ -27,10 +32,16 @@ Renderer DefaultRenderer();  // Vulkan on Wine and Proton, Direct3D 12 where it
  struct Settings {
      DisplayMode display_mode = DisplayMode::Borderless;
      uint32_t width = 0, height = 0;  // 0 is the desktop mode
@@ -221,7 +228,7 @@ index 9c1f9e5..beae01e 100644
      Renderer renderer = DefaultRenderer();  // one that fails to start, or loses the GPU, gives way to the others
      bool custom_textures = true;     // images in textures\replacement\ beside the exe replace the game's
      bool dump_textures = false;      // each texture once into textures\dumps\ beside the exe
-@@ -49,12 +58,22 @@ struct Mode {
+@@ -49,12 +60,33 @@ struct Mode {
      uint32_t width, height;
  };
  Mode Desktop();
@@ -230,6 +237,17 @@ index 9c1f9e5..beae01e 100644
  float RenderScale(uint32_t guest_height);
  // the output is 3:2 or wider: the console reports a widescreen TV and the frame is shown 16:9, else 4:3 as on a 4:3 TV
  bool Widescreen();
++// Port patch: the shape a widescreen frame is shown at, 16:9 unless the game's code draws it for another, and the
++// one a film playing now is shown at instead (0: none). The render targets keep the frame's shape meanwhile.
++inline std::atomic<float> g_wide_aspect{16.0f / 9.0f};
++inline std::atomic<float> g_film_aspect{0};
++inline float FrameAspect() { return Widescreen() ? g_wide_aspect.load() : 4.0f / 3.0f; }
++inline float ShownAspect() {
++    const float film = g_film_aspect;
++    return Widescreen() && film > 0 ? film : FrameAspect();
++}
++// how much wider than the console's the render targets are, so a wide frame is drawn at the screen's own width
++inline float TargetsAcross() { return (std::max)(1.0f, FrameAspect() / (4.0f / 3.0f)); }
  
  std::filesystem::path ExeDir();
 +// Where everything the game writes goes (settings, saves, logs, caches, the built game code): beside the exe, or the
@@ -244,7 +262,7 @@ index 9c1f9e5..beae01e 100644
  // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
  // image (.iso), which it mounts as D:; false after telling the player what is missing
  struct GameFiles {
-@@ -66,8 +85,11 @@ std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
+@@ -66,8 +98,11 @@ std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
  // the recompiled code, <exe>.dll, built from the game in assets when missing or out of date (game_code.cpp) and
  // loaded; false after telling the player why the game cannot start, or when they chose not to start it yet
  bool PrepareGameCode(const GameFiles& game);
@@ -257,7 +275,7 @@ index 9c1f9e5..beae01e 100644
  // boot splash: GameInfo::splash .bmp or .png beside the exe, up before the game window
  bool OpenSplash();        // window thread, at launch; false without one, and the game window opens at once
  void SplashFirstFrame();  // the game's first Swap: waits out the splash's minimum, then opens the game window
-@@ -115,5 +137,14 @@ extern const GameInfo kGame;
+@@ -115,5 +150,14 @@ extern const GameInfo kGame;
  
  // sleeps out the rest of the frame for the fps cap
  void Pace();
@@ -2700,8 +2718,20 @@ index 2f19baa..d8f83fd 100644
  // [xbe] trace: logs the caller and arguments on entry, eax on return
  #define X86_TRACED_FUNC(name, impl, va)                                       \
      extern "C" void name##_traced(X86Context& __restrict ctx, uint8_t* base) { \
+diff --git a/runtime/gpu/backend.h b/runtime/gpu/backend.h
+index f09a483..e408de3 100644
+--- a/runtime/gpu/backend.h
++++ b/runtime/gpu/backend.h
+@@ -83,5 +83,7 @@ inline std::atomic<uint64_t> g_perf_sync_late{0}, g_perf_sync_block{0};  // read
+ 
+ // F3: save the next frame, every draw and target, under diag::CaptureDir
+ inline std::atomic<bool> g_capture{false};
++// port patch, a test aid: the next picture as the window shows it, the panel included, into XBE_CAPTURE_DIR (Direct3D 12)
++inline std::atomic<bool> g_window_shot{false};
+ 
+ }  // namespace gpu
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
-index 88d8079..73a2630 100644
+index 88d8079..af28950 100644
 --- a/runtime/gpu/backend_common.cpp
 +++ b/runtime/gpu/backend_common.cpp
 @@ -5,7 +5,9 @@
@@ -2732,7 +2762,28 @@ index 88d8079..73a2630 100644
      if (!stages.rt[i]) return;
      float k = stages.k[i];
      // a 3 console texel box per tap keeps the console chain's glow width and brightness
-@@ -521,6 +530,7 @@ void FillLightConstants(const State& s, const FixedKey& fk, DrawConstants& c) {
+@@ -464,11 +473,18 @@ void FillCombinerConstants(const State& s, DrawConstants& c) {
+     Color(s.rs[kRsTextureFactor], c.tfactor);
+ }
+ 
+-void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, DrawConstants& c) {
++void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, DrawConstants& c,
++                          float target_scale, float target_across) {
+     for (int i = 0; i < 4; i++) {
+         TextureDesc d;
+         if (s.textures[size_t(i)] && Describe(s.textures[size_t(i)], d)) FillTexelConstants(i, d, stages, c);
+-        if (stages.rt[i]) c.rtshift[i] = rt_shift;
++        if (stages.rt[i]) {
++            c.rtshift[i] = rt_shift;
++            // The shift counts host pixels down. Across, a wide frame has more of them to a console pixel: the rest
++            // of the half pixel, right for a texture shown at its own size, goes through the constant uv shift.
++            if (rt_shift != 0 && target_across != target_scale && c.texsize[i][0] > 0 && !stages.over_w[i])
++                c.texsize[i][2] += -0.5f * (1 - target_scale / target_across) / c.texsize[i][0];
++        }
+         const auto& t = s.tss[size_t(i)];
+         c.bump[i][0] = Bits(t[kTssBumpEnvMat00]);
+         c.bump[i][1] = Bits(t[kTssBumpEnvMat01]);
+@@ -521,6 +537,7 @@ void FillLightConstants(const State& s, const FixedKey& fk, DrawConstants& c) {
  void FillDepthConstants(const State& s, const DrawShaders& sh, const PsoKey& k, DrawConstants& c) {
      bool offset = OffsetsPolygons(s, Topology(k.topo));
      float units = offset ? Bits(SimpleState(s, kMDepthOffset)) : 0;
@@ -2740,7 +2791,48 @@ index 88d8079..73a2630 100644
      if (s.rs[kRsZEnable] != kZUseW) {
          c.zparams[2] = units / s.zscale;
          return;
-@@ -745,12 +755,21 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
+@@ -597,9 +614,9 @@ State SpriteStageZero(const State& s) {
+ 
+ // a guest rect scaled to the target and clamped to it
+ RECT ScaledRect(const TargetBase& t, int x0, int y0, int x1, int y1) {
+-    float sc = float(t.w) / t.gw;
+-    return {std::clamp<LONG>(LONG(x0 * sc), 0, t.w), std::clamp<LONG>(LONG(y0 * sc), 0, t.h),
+-            std::clamp<LONG>(LONG(x1 * sc), 0, t.w), std::clamp<LONG>(LONG(y1 * sc), 0, t.h)};
++    float sx = float(t.w) / t.gw, sy = float(t.h) / t.gh;  // apart on a wide frame
++    return {std::clamp<LONG>(LONG(x0 * sx), 0, t.w), std::clamp<LONG>(LONG(y0 * sy), 0, t.h),
++            std::clamp<LONG>(LONG(x1 * sx), 0, t.w), std::clamp<LONG>(LONG(y1 * sy), 0, t.h)};
+ }
+ 
+ GuestRect ReadGuestRect(uint32_t rects, uint32_t i) {
+@@ -686,16 +703,18 @@ float RenderTargetShift(const State& s, const DrawShaders& sh, float target_scal
+ 
+ // viewport covers the target, the guest viewport is in the shader; the scissor clips to it in w x h host pixels
+ RECT ViewportScissorRect(const State& s, uint32_t gw, float w, float h) {
+-    float sc = w / gw;
+-    LONG x0 = LONG(s.viewport.x * sc);
+-    LONG y0 = LONG(s.viewport.y * sc);
+-    LONG x1 = LONG((s.viewport.x + s.viewport.w) * sc);
+-    LONG y1 = LONG((s.viewport.y + s.viewport.h) * sc);
++    uint32_t tw = 0, th = 0;
++    SurfaceSize(s.rt.data ? s.rt : s.zs, tw, th);
++    const float sx = w / gw, sy = th && tw == gw ? h / th : sx;  // apart on a wide frame
++    LONG x0 = LONG(s.viewport.x * sx);
++    LONG y0 = LONG(s.viewport.y * sy);
++    LONG x1 = LONG((s.viewport.x + s.viewport.w) * sx);
++    LONG y1 = LONG((s.viewport.y + s.viewport.h) * sy);
+     if (s.scissor_count) {
+-        x0 = std::max(x0, LONG(s.scissors[0] * sc));
+-        y0 = std::max(y0, LONG(s.scissors[1] * sc));
+-        x1 = std::min(x1, LONG(s.scissors[2] * sc));
+-        y1 = std::min(y1, LONG(s.scissors[3] * sc));
++        x0 = std::max(x0, LONG(s.scissors[0] * sx));
++        y0 = std::max(y0, LONG(s.scissors[1] * sy));
++        x1 = std::min(x1, LONG(s.scissors[2] * sx));
++        y1 = std::min(y1, LONG(s.scissors[3] * sy));
+     }
+     return {std::clamp<LONG>(x0, 0, LONG(w)), std::clamp<LONG>(y0, 0, LONG(h)), std::clamp<LONG>(x1, 0, LONG(w)),
+             std::clamp<LONG>(y1, 0, LONG(h))};
+@@ -745,12 +764,21 @@ void CaptureInputs(CaptureLog& cap, const State& s, const Assembled& a, const Dr
      }
  }
  
@@ -2763,7 +2855,7 @@ index 88d8079..73a2630 100644
          fwrite(src.data(), 1, src.size(), f);
          fclose(f);
      }
-@@ -760,14 +779,14 @@ void CaptureShader(CaptureLog& cap, const char* kind, uint64_t key, const std::s
+@@ -760,14 +788,14 @@ void CaptureShader(CaptureLog& cap, const char* kind, uint64_t key, const std::s
  }  // namespace
  
  void StartCapture(CaptureLog& cap) {
@@ -2782,7 +2874,7 @@ index 88d8079..73a2630 100644
      cap.i = cap.rt = 0;
      cap.seen.clear();
      cap.shaders.clear();
-@@ -776,10 +795,11 @@ void StartCapture(CaptureLog& cap) {
+@@ -776,10 +804,11 @@ void StartCapture(CaptureLog& cap) {
  void WriteDrawLine(CaptureLog& cap, const State& s, const DrawCall& d, const PsoKey& k, const DrawConstants& c) {
      fprintf(cap.file,
              "%04u draw rt %08X ds %08X prim %u count %u vs %08X ps %08X blend %u %X %X zen %u %X zwrite %u "
@@ -2797,7 +2889,7 @@ index 88d8079..73a2630 100644
  }
  
  // small draws: their inputs and constants; then ends the draw's line
-@@ -796,7 +816,7 @@ void CaptureShaders(CaptureLog& cap, const State& s, const Assembled& a, const D
+@@ -796,7 +825,7 @@ void CaptureShaders(CaptureLog& cap, const State& s, const Assembled& a, const D
  
  // BITMAPFILEHEADER and BITMAPINFOHEADER, top down 32 bit
  void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t>& px, uint32_t w, uint32_t h) {
@@ -2806,7 +2898,7 @@ index 88d8079..73a2630 100644
      if (!f) return;
      uint8_t hd[kBmpHeaderBytes] = {'B', 'M'};
      auto put = [&](int o, uint32_t v) { std::memcpy(hd + o, &v, 4); };
-@@ -813,7 +833,42 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
+@@ -813,7 +842,42 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
      fclose(f);
  }
  
@@ -2838,19 +2930,19 @@ index 88d8079..73a2630 100644
 +bool D3D12Supported() { return false; }
 +#else
 +// An extension's picture of the finished frame (Extension::Frame) is Direct3D 12's alone, so a game with one is drawn
-+// by that renderer. XBE_ANY_RENDERER lifts that, to see the Vulkan renderer as Linux has it.
++// by that renderer rather than by Direct3D 11. Vulkan leaves that picture out, as on Linux, for those who choose it.
 +// Not under Wine (Proton, the Steam Deck): Direct3D 12 there compiles its shaders with Wine's own HLSL compiler, which
 +// reports showed failing on every vertex shader (a black screen); the Vulkan renderer, the default there, uses the
 +// compiler shipped with the game, so the settings' renderer is kept.
 +app::Renderer Renderer(app::Renderer setting) {
 +    static const bool any = std::getenv("XBE_ANY_RENDERER") != nullptr ||
 +                            GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
-+    return g_extension && !any ? app::Renderer::D3D12 : setting;
++    return g_extension && !any && setting == app::Renderer::D3D11 ? app::Renderer::D3D12 : setting;
 +}
  
  std::unique_ptr<Backend> CreateRenderer(app::Renderer setting) {
      switch (Renderer(setting)) {
-@@ -884,5 +939,6 @@ float SdrWhiteNits(HMONITOR mon) {
+@@ -884,5 +948,6 @@ float SdrWhiteNits(HMONITOR mon) {
      }
      return kDefaultPaperNits;
  }
@@ -2858,7 +2950,7 @@ index 88d8079..73a2630 100644
  
  }  // namespace gpu
 diff --git a/runtime/gpu/backend_common.h b/runtime/gpu/backend_common.h
-index 0186e49..5dd3374 100644
+index 0186e49..73c9009 100644
 --- a/runtime/gpu/backend_common.h
 +++ b/runtime/gpu/backend_common.h
 @@ -9,7 +9,12 @@
@@ -2912,7 +3004,17 @@ index 0186e49..5dd3374 100644
  constexpr uint32_t kTaddressClamp = 3;
  
  constexpr uint32_t kQuadVertices = 6;  // a quad drawn as two triangles
-@@ -308,7 +331,9 @@ void CaptureShaders(CaptureLog& cap, const State& s, const Assembled& a, const D
+@@ -274,7 +297,8 @@ void FillDepthConstants(const State& s, const DrawShaders& sh, const PsoKey& k,
+ // target_scale: host pixels per console pixel of the bound target
+ float RenderTargetShift(const State& s, const DrawShaders& sh, float target_scale);
+ // rt_shift: RenderTargetShift, for the stages that read a target
+-void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, DrawConstants& c);
++void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, DrawConstants& c,
++                          float target_scale, float target_across);  // host pixels per console pixel, down and across
+ void FillTransformConstants(const State& s, GuestExtent size, DrawConstants& c);
+ void FillLightConstants(const State& s, const FixedKey& fk, DrawConstants& c);
+ 
+@@ -308,7 +332,9 @@ void CaptureShaders(CaptureLog& cap, const State& s, const Assembled& a, const D
  void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t>& px, uint32_t w, uint32_t h);
  
  // the output showing monitor mon, false when no adapter has it; Windows' SDR brightness there in nits
@@ -2922,8 +3024,152 @@ index 0186e49..5dd3374 100644
 +#endif
  
  }  // namespace gpu
+diff --git a/runtime/gpu/d3d11.cpp b/runtime/gpu/d3d11.cpp
+index 84af948..3ec18d6 100644
+--- a/runtime/gpu/d3d11.cpp
++++ b/runtime/gpu/d3d11.cpp
+@@ -279,7 +279,8 @@ private:
+     ComPtr<ID3D11ShaderResourceView> CreatePixelTexture(const std::vector<uint8_t>& px, uint32_t pitch, uint32_t w,
+                                                         uint32_t h);
+     ID3D11ShaderResourceView* Feedback(Target& t);
+-    float TargetScale() const;  // host pixels per console pixel of the bound target
++    float TargetScale() const;   // host pixels per console pixel of the bound target, down
++    float TargetAcross() const;  // and across, more on a wide frame
+ 
+     // Draw, in call order, each callee right after its caller
+     bool DepthCopy(const State& s);
+@@ -421,6 +422,7 @@ private:
+     uint32_t guest_w_ = 640;
+     uint32_t guest_h_ = 480;
+     float scale_ = 1.0f;
++    float across_ = 1.0f;  // app::TargetsAcross as the targets were made
+ 
+     ComPtr<ID3D11Texture2D> lut_;
+     ComPtr<ID3D11ShaderResourceView> lut_srv_;
+@@ -491,6 +493,7 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
+     CreatePassStates();
+     ready_ = ImGui_ImplDX11_Init(dev_.Get(), ctx_.Get());
+     scale_ = app::RenderScale(guest_h_);
++    across_ = app::TargetsAcross();
+     texturedumper::Update();
+     LOGI("d3d11: %ux%u guest, %ux%u window, render scale %.3f", width, height, bb_w_, bb_h_, scale_);
+     return true;
+@@ -797,7 +800,7 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
+ 
+ // the host texture of a new target, at render scale
+ bool D3D11Backend::CreateTargetResource(Target& t) {
+-    t.w = std::max(1u, uint32_t(std::lround(t.gw * scale_)));
++    t.w = std::max(1u, uint32_t(std::lround(t.gw * scale_ * across_)));
+     t.h = std::max(1u, uint32_t(std::lround(t.gh * scale_)));
+     D3D11_TEXTURE2D_DESC td = Texture2DDesc(t.depth ? kDepthTypeless : t.fmt, t.w, t.h);
+     td.BindFlags |= t.depth ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET;
+@@ -889,6 +892,12 @@ ID3D11ShaderResourceView* D3D11Backend::Feedback(Target& t) {
+ }
+ 
+ float D3D11Backend::TargetScale() const {
++    const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
++    if (!t || !t->gh) return 1;
++    return float(t->h) / float(t->gh);
++}
++
++float D3D11Backend::TargetAcross() const {
+     const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
+     if (!t || !t->gw) return 1;
+     return float(t->w) / float(t->gw);
+@@ -1328,7 +1337,7 @@ void D3D11Backend::UploadConstants(const State& s, const DrawShaders& sh, const
+     FillDepthConstants(s, sh, k, c);
+     bool reads_target = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
+     float rt_shift = reads_target ? RenderTargetShift(s, sh, TargetScale()) : 0.0f;
+-    FillTextureConstants(s, stages, rt_shift, c);
++    FillTextureConstants(s, stages, rt_shift, c, TargetScale(), TargetAcross());
+     if (sh.fixed_transform) {
+         FillTransformConstants(s, size, c);
+         FillLightConstants(s, sh.fk, c);
+@@ -1704,8 +1713,8 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
+     ID3D11RenderTargetView* rtv = dst_t.rtv.Get();
+     ctx_->OMSetRenderTargets(1, &rtv, nullptr);
+     float gw = src_t.gw * l.kx, gh = src_t.gh * l.ky;  // the source in the guest pixels the rects use
+-    float src_scale = float(src_t.w) / gw;
+-    float dst_scale = float(dst_t.w) / dst_t.gw;
++    float src_scale = float(src_t.w) / gw, src_sy = float(src_t.h) / gh;
++    float dst_scale = float(dst_t.w) / dst_t.gw, dst_sy = float(dst_t.h) / dst_t.gh;
+     bool listed = l.count && l.src_rects;
+     uint32_t n = listed ? l.count : 1;
+     for (uint32_t i = 0; i < n; i++) {
+@@ -1714,7 +1723,7 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
+         DrawnRect r{.x0 = 0, .y0 = 0, .x1 = whole_w, .y1 = whole_h};
+         if (listed) r = ReadDrawnRect(l.src_rects, l.dst_points, i);
+         if (r.x1 <= r.x0 || r.y1 <= r.y0) continue;
+-        D3D11_VIEWPORT vp{r.dx * dst_scale, r.dy * dst_scale, (r.x1 - r.x0) * dst_scale, (r.y1 - r.y0) * dst_scale,
++        D3D11_VIEWPORT vp{r.dx * dst_scale, r.dy * dst_sy, (r.x1 - r.x0) * dst_scale, (r.y1 - r.y0) * dst_sy,
+                           0, 1};
+         LONG right = std::min(LONG(vp.TopLeftX + vp.Width), LONG(dst_t.w));
+         LONG bottom = std::min(LONG(vp.TopLeftY + vp.Height), LONG(dst_t.h));
+@@ -1723,7 +1732,7 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
+         ctx_->RSSetViewports(1, &vp);
+         ctx_->RSSetScissorRects(1, &scissor);
+         float uv[4] = {r.x0 / gw, r.y0 / gh, (r.x1 - r.x0) / gw, (r.y1 - r.y0) / gh};
+-        uint32_t taps = uint32_t(std::ceil(std::max(src_scale / dst_scale, 1.0f) - kTapsSlack));
++        uint32_t taps = uint32_t(std::ceil(std::max({src_scale / dst_scale, src_sy / dst_sy, 1.0f}) - kTapsSlack));
+         Blit(src_t.srv.Get(), uv, {.alpha = true, .taps = taps, .mul = 1 / dst_t.range, .rtv = dst_t.fmt});
+     }
+     dst_t.drawn = true;
+@@ -1732,7 +1741,7 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
+ 
+ // one CopySubresourceRegion per rect, clamped to both targets
+ void D3D11Backend::CopyByRegion(const Target& src_t, Target& dst_t, const CopyList& l) {
+-    float dst_scale = float(dst_t.w) / dst_t.gw;
++    float dst_scale = float(dst_t.w) / dst_t.gw, dst_sy = float(dst_t.h) / dst_t.gh;
+     bool listed = l.count && l.src_rects;
+     uint32_t n = listed ? l.count : 1;
+     for (uint32_t i = 0; i < n; i++) {
+@@ -1742,15 +1751,15 @@ void D3D11Backend::CopyByRegion(const Target& src_t, Target& dst_t, const CopyLi
+         if (listed) {
+             GuestRect r = ReadGuestRect(l.src_rects, i);
+             b.left = ScaleUnsigned(r.left, dst_scale);
+-            b.top = ScaleUnsigned(r.top, dst_scale);
++            b.top = ScaleUnsigned(r.top, dst_sy);
+             b.right = std::min(ScaleUnsigned(r.right, dst_scale), src_t.w);
+-            b.bottom = std::min(ScaleUnsigned(r.bottom, dst_scale), src_t.h);
++            b.bottom = std::min(ScaleUnsigned(r.bottom, dst_sy), src_t.h);
+             dx = b.left;
+             dy = b.top;
+             if (l.dst_points) {
+                 GuestPoint p = ReadGuestPoint(l.dst_points, i);
+                 dx = ScaleUnsigned(p.x, dst_scale);
+-                dy = ScaleUnsigned(p.y, dst_scale);
++                dy = ScaleUnsigned(p.y, dst_sy);
+             }
+         }
+         if (b.right <= b.left || b.bottom <= b.top || dx >= dst_t.w || dy >= dst_t.h) continue;
+@@ -1847,9 +1856,7 @@ void D3D11Backend::UploadGammaRamp() {
+ }
+ 
+ void D3D11Backend::BlitFrame(Target& t) {
+-    // 16:9 when the console reports a widescreen display, else 4:3
+-    bool wide = app::Widescreen();
+-    float aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
++    float aspect = app::ShownAspect();
+     float w = float(bb_w_);
+     float h = float(bb_h_);
+     float vw = std::min(w, h * aspect);
+@@ -1940,11 +1947,12 @@ void D3D11Backend::Present(const Surface& front) {
+ 
+ void D3D11Backend::ApplySettings() {
+     if (texturedumper::Update()) pack_textures_.clear();
+-    float want = app::RenderScale(guest_h_);
+-    if (std::fabs(want - scale_) <= 1e-4f) return;
++    float want = app::RenderScale(guest_h_), across = app::TargetsAcross();
++    if (std::fabs(want - scale_) <= 1e-4f && std::fabs(across - across_) <= 1e-4f) return;
+     ctx_->OMSetRenderTargets(0, nullptr, nullptr);
+     targets_.clear();
+     scale_ = want;
++    across_ = across;
+     bound_rt_ = bound_ds_ = nullptr;
+ }
+ 
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 7945608..d6e6039 100644
+index 7945608..c6c8308 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
 @@ -17,13 +17,19 @@
@@ -2971,7 +3217,7 @@ index 7945608..d6e6039 100644
          uint64_t fence = 0;
          std::vector<ComPtr<ID3D12Resource>> garbage;
          uint32_t srv = 0;
-@@ -302,6 +317,8 @@ private:
+@@ -302,9 +317,12 @@ private:
      void EnsurePixelShader(const PixelKey& pk, DrawShaders& sh);
      void BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k);
      ID3D12PipelineState* EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
@@ -2979,8 +3225,13 @@ index 7945608..d6e6039 100644
 +    void WarmPipelines();
      void FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps, D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) const;
      void ExpandPoints(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, bool sprite);
-     float TargetScale() const;  // host pixels per console pixel of the bound target
-@@ -324,7 +341,9 @@ private:
+-    float TargetScale() const;  // host pixels per console pixel of the bound target
++    float TargetScale() const;   // host pixels per console pixel of the bound target, down
++    float TargetAcross() const;  // and across, more on a wide frame
+     uint8_t* UploadVertexConstants(const State& s);
+     void UploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages,
+                          GuestExtent size, DrawConstants& c);
+@@ -324,7 +342,9 @@ private:
      float SamplesPerPixel() const;
      void DeliverReports();
      // shaders by source hash: Compile returns the bytecode and sets hash
@@ -2991,7 +3242,7 @@ index 7945608..d6e6039 100644
      // Blit's pipeline
      ID3D12PipelineState* EnsureBlitPipeline(DXGI_FORMAT rtv, bool over = false);
      D3D12_GRAPHICS_PIPELINE_STATE_DESC FullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps, DXGI_FORMAT rtv) const;
-@@ -343,7 +362,7 @@ private:
+@@ -343,7 +363,7 @@ private:
      void ResizeSwap();
      void UploadGammaRamp();
      void DrawFrame(Target* t, uint32_t bi);
@@ -3000,7 +3251,7 @@ index 7945608..d6e6039 100644
      void RenderUi();
      void ReleaseOldTextures();
      void ResetFrame();
-@@ -380,8 +399,27 @@ private:
+@@ -380,8 +400,27 @@ private:
      uint64_t SizedTargetKey(uint32_t data, bool depth, uint32_t gw, uint32_t gh) const;
      bool TargetStale(uint32_t data) const;
      void ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator it);
@@ -3028,7 +3279,7 @@ index 7945608..d6e6039 100644
      // UploadTarget, then its step
      void UploadTarget(Target& t, const Surface& s);
      ComPtr<ID3D12Resource> CreatePixelTexture(const std::vector<uint8_t>& px, uint32_t pitch, uint32_t w, uint32_t h);
-@@ -425,6 +463,22 @@ private:
+@@ -425,6 +464,22 @@ private:
      ComPtr<ID3D12CommandQueue> queue_;
      ComPtr<IDXGISwapChain3> swap_;
      ComPtr<ID3D12Resource> bb_[kFrames];
@@ -3051,7 +3302,7 @@ index 7945608..d6e6039 100644
      ComPtr<ID3D12Fence> fence_;
      HANDLE event_ = nullptr;
      bool ready_ = false;  // Init got as far as ImGui's renderer
-@@ -456,6 +510,42 @@ private:
+@@ -456,6 +511,45 @@ private:
      std::unordered_map<uint64_t, ComPtr<ID3DBlob>> blobs_;
      std::unordered_map<uint64_t, uint64_t> shader_src_;  // vertex and pixel program keys to source hash
      std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> psos_;
@@ -3067,7 +3318,10 @@ index 7945608..d6e6039 100644
 +        PsoKey key{};                     // a pipeline
 +        D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
 +        D3D12_INPUT_ELEMENT_DESC el[16]{};
-+        ComPtr<ID3DBlob> vs, ps;
++        // blobs_ keeps the shaders for the backend's life. A job must not hold references of its own: a blob counts
++        // them without interlocking, and a worker letting go while the draw thread takes one frees it early.
++        ID3DBlob* vs = nullptr;
++        ID3DBlob* ps = nullptr;
 +    };
 +    struct AsyncDone {
 +        uint64_t hash = 0;
@@ -3094,7 +3348,15 @@ index 7945608..d6e6039 100644
      std::unordered_map<uint64_t, uint32_t> samplers_;
      uint32_t smp_used_ = 0;
      std::unordered_map<uint64_t, Target> targets_;
-@@ -548,6 +638,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
+@@ -491,6 +585,7 @@ private:
+     uint32_t bb_w_ = 0;
+     uint32_t bb_h_ = 0;
+     float scale_ = 1.0f;
++    float across_ = 1.0f;  // app::TargetsAcross as the targets were made
+     // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
+     struct Late {
+         ComPtr<ID3D12Resource> rb[kFrames];
+@@ -548,6 +643,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
                                   ui_heap_->GetCPUDescriptorHandleForHeapStart(),
                                   ui_heap_->GetGPUDescriptorHandleForHeapStart());
      LoadSettings();
@@ -3102,7 +3364,7 @@ index 7945608..d6e6039 100644
      Begin();
      LOGI("d3d12: %ux%u guest, %ux%u window, render scale %.3f", width, height, bb_w_, bb_h_, scale_);
      return true;
-@@ -555,6 +646,16 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
+@@ -555,6 +651,16 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
  
  // another renderer may take the window next: the GPU finishes and ImGui lets go first
  D3D12Backend::~D3D12Backend() {
@@ -3119,7 +3381,15 @@ index 7945608..d6e6039 100644
      if (ready_) {
          Flush();
          std::lock_guard lock(app::UiLock());
-@@ -726,6 +827,7 @@ void D3D12Backend::Submit(bool wait) {
+@@ -696,6 +802,7 @@ void D3D12Backend::CreateGammaLut() {
+ 
+ void D3D12Backend::LoadSettings() {
+     scale_ = app::RenderScale(guest_h_);
++    across_ = app::TargetsAcross();
+     texturedumper::Update();
+     ext_ = g_extension.get();
+     if (ext_) {
+@@ -726,6 +833,7 @@ void D3D12Backend::Submit(bool wait) {
          f.alloc->Reset();
          f.garbage.clear();
          f.used = 0;
@@ -3127,7 +3397,7 @@ index 7945608..d6e6039 100644
          f.srv = 0;
          view_sets_.clear();
          cl_->Reset(f.alloc.Get(), nullptr);
-@@ -763,9 +865,31 @@ D3D12Backend::Alloc D3D12Backend::Upload(uint64_t size, uint64_t align) {
+@@ -763,9 +871,31 @@ D3D12Backend::Alloc D3D12Backend::Upload(uint64_t size, uint64_t align) {
      Frame& f = CurrentFrame();
      g_perf.upload += size;
      uint64_t o = (f.used + align - 1) & ~(align - 1);
@@ -3160,7 +3430,7 @@ index 7945608..d6e6039 100644
      }
      // too big for the ring: a buffer of its own, released with the frame
      g_perf.overflow++;
-@@ -815,6 +939,44 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
+@@ -815,11 +945,49 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
      targets_.erase(it);
  }
  
@@ -3205,7 +3475,13 @@ index 7945608..d6e6039 100644
  // the host texture of a new target, at render scale or the extension's
  bool D3D12Backend::CreateTargetResource(Target& t, const Surface& s) {
      float sc = scale_;
-@@ -899,15 +1061,20 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
+     if (ext_) ext_->MakeTarget(s, t.depth, t.gw, t.gh, sc, t.fmt);
+-    t.w = std::max(1u, uint32_t(std::lround(t.gw * sc)));
++    t.w = std::max(1u, uint32_t(std::lround(t.gw * (sc == scale_ ? sc * across_ : sc))));
+     t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
+     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+     D3D12_RESOURCE_DESC td = Texture2DDesc(DXGI_FORMAT_UNKNOWN, t.w, t.h);
+@@ -899,15 +1067,20 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
      TargetSlot slot = FindTargetSlot(s, depth, alt);
      UpdateTargetUsed(slot.data);
      if (slot.sized) return &slot.it->second;
@@ -3231,7 +3507,7 @@ index 7945608..d6e6039 100644
      t.data = slot.data;
      t.bytes = GuestPitch(slot.gw) * slot.gh;
      if (depth) t.bytes = slot.gw * slot.gh * 4;
-@@ -1129,15 +1296,371 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
+@@ -1129,15 +1302,371 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
      DrawFullScreen(EnsureBlitPipeline(o.rtv, o.over), cb.gpu, slot, si);
  }
  
@@ -3605,7 +3881,7 @@ index 7945608..d6e6039 100644
      PerfScope perf_compile{g_perf.compile};
      g_perf.shaders++;
      HRESULT hr = D3DCompile(src.data(), src.size(), nullptr, nullptr, nullptr, entry, profile,
-@@ -1149,6 +1672,7 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
+@@ -1149,6 +1678,7 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
          return nullptr;
      }
      blobs_[hash] = code;
@@ -3613,7 +3889,20 @@ index 7945608..d6e6039 100644
      return code.Get();
  }
  
-@@ -1350,16 +1874,33 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
+@@ -1341,6 +1871,12 @@ void D3D12Backend::ExpandPoints(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, bool spri
+ }
+ 
+ float D3D12Backend::TargetScale() const {
++    const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
++    if (!t || !t->gh) return 1;
++    return float(t->h) / float(t->gh);
++}
++
++float D3D12Backend::TargetAcross() const {
+     const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
+     if (!t || !t->gw) return 1;
+     return float(t->w) / float(t->gw);
+@@ -1350,16 +1886,33 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
      uint64_t h = Hash(&k, sizeof(k));
      auto it = psos_.find(h);
      if (it != psos_.end()) return it->second.Get();
@@ -3648,7 +3937,7 @@ index 7945608..d6e6039 100644
      return pso.Get();
  }
  
-@@ -1587,6 +2128,72 @@ void D3D12Backend::ReleasePackTextures() {
+@@ -1587,6 +2140,72 @@ void D3D12Backend::ReleasePackTextures() {
      pack_textures_.clear();
  }
  
@@ -3721,7 +4010,7 @@ index 7945608..d6e6039 100644
  ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTextures& stages) {
      TexInfo& info = stages.info[stage];
      D3D12_SHADER_RESOURCE_VIEW_DESC& sv = stages.sv[stage];
-@@ -1595,6 +2202,9 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1595,6 +2214,9 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      stages.rt[stage] = false;
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
@@ -3731,7 +4020,7 @@ index 7945608..d6e6039 100644
      sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
      sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
      sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-@@ -1610,7 +2220,44 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
+@@ -1610,7 +2232,44 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
      bool box = true;
      if (ext_) ext_->Sample(d.data, fi.depth, stage, alt, stages.k[stage], box);
      auto tit = targets_.find(SizedTargetKey(d.data, fi.depth, d.width, d.height) | alt);
@@ -3777,7 +4066,7 @@ index 7945608..d6e6039 100644
          return BindTargetTexture(s, stage, d, tit->second, box, stages);
      }
      return BindGuestTexture(s, stage, d, fi, stages);
-@@ -1653,6 +2300,9 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
+@@ -1653,6 +2312,9 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
                                           : D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
          sd.ComparisonFunc = Cmp(s.rs[kRsShadowFunc]);
          sd.MaxAnisotropy = 0;
@@ -3787,7 +4076,7 @@ index 7945608..d6e6039 100644
      }
      return sd;
  }
-@@ -1681,10 +2331,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
+@@ -1681,10 +2343,11 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
      if (vit != shader_src_.end()) {
          sh.vs_code = blobs_[vit->second].Get();
          sh.vh = vit->second;
@@ -3801,7 +4090,7 @@ index 7945608..d6e6039 100644
      shader_src_[sh.vkey] = sh.vh;
  }
  
-@@ -1709,9 +2360,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
+@@ -1709,9 +2372,9 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
      if (pit != shader_src_.end()) {
          sh.ps_code = blobs_[pit->second].Get();
          sh.ph = pit->second;
@@ -3813,7 +4102,16 @@ index 7945608..d6e6039 100644
      shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
  }
  
-@@ -1976,15 +2627,22 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -1758,7 +2421,7 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const
+     FillDepthConstants(s, sh, k, c);
+     bool reads_target = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
+     float rt_shift = reads_target ? RenderTargetShift(s, sh, TargetScale()) : 0.0f;
+-    FillTextureConstants(s, stages, rt_shift, c);
++    FillTextureConstants(s, stages, rt_shift, c, TargetScale(), TargetAcross());
+     if (sh.fixed_transform) {
+         FillTransformConstants(s, size, c);
+         FillLightConstants(s, sh.fk, c);
+@@ -1976,15 +2639,22 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
      g_perf.draws++;
      if (cap_.file) CapStep(s.rt);
      if (DepthCopy(s)) return;
@@ -3838,7 +4136,64 @@ index 7945608..d6e6039 100644
      // vertex shader
      DrawShaders sh = ClassifyShaders(s, a, count);
      if (sh.prog) EnsureProgramHash(s);
-@@ -2241,18 +2899,101 @@ void D3D12Backend::ResizeSwap() {
+@@ -2134,8 +2804,8 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
+     D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), dst_t.view, rtv_inc_);
+     cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
+     float gw = src_t.gw * l.kx, gh = src_t.gh * l.ky;  // the source in the guest pixels the rects use
+-    float src_scale = float(src_t.w) / gw;
+-    float dst_scale = float(dst_t.w) / dst_t.gw;
++    float src_scale = float(src_t.w) / gw, src_sy = float(src_t.h) / gh;
++    float dst_scale = float(dst_t.w) / dst_t.gw, dst_sy = float(dst_t.h) / dst_t.gh;
+     bool listed = l.count && l.src_rects;
+     uint32_t n = listed ? l.count : 1;
+     for (uint32_t i = 0; i < n; i++) {
+@@ -2144,7 +2814,7 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
+         DrawnRect r{.x0 = 0, .y0 = 0, .x1 = whole_w, .y1 = whole_h};
+         if (listed) r = ReadDrawnRect(l.src_rects, l.dst_points, i);
+         if (r.x1 <= r.x0 || r.y1 <= r.y0) continue;
+-        D3D12_VIEWPORT vp{r.dx * dst_scale, r.dy * dst_scale, (r.x1 - r.x0) * dst_scale, (r.y1 - r.y0) * dst_scale,
++        D3D12_VIEWPORT vp{r.dx * dst_scale, r.dy * dst_sy, (r.x1 - r.x0) * dst_scale, (r.y1 - r.y0) * dst_sy,
+                           0, 1};
+         LONG right = std::min(LONG(vp.TopLeftX + vp.Width), LONG(dst_t.w));
+         LONG bottom = std::min(LONG(vp.TopLeftY + vp.Height), LONG(dst_t.h));
+@@ -2154,7 +2824,7 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
+         cl_->RSSetScissorRects(1, &scissor);
+         binds_ = {};
+         float uv[4] = {r.x0 / gw, r.y0 / gh, (r.x1 - r.x0) / gw, (r.y1 - r.y0) / gh};
+-        uint32_t taps = uint32_t(std::ceil(std::max(src_scale / dst_scale, 1.0f) - kTapsSlack));
++        uint32_t taps = uint32_t(std::ceil(std::max({src_scale / dst_scale, src_sy / dst_sy, 1.0f}) - kTapsSlack));
+         float mul = 1 / dst_t.range;
+         BlitOptions o{.alpha = true, .taps = taps, .mul = mul, .rtv = dst_t.fmt};
+         Blit(src_res, src_t.fmt, uv, o);
+@@ -2170,7 +2840,7 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
+     Transition(dst_t.res.Get(), dst_t.state, D3D12_RESOURCE_STATE_COPY_DEST);
+     D3D12_TEXTURE_COPY_LOCATION dl{dst_t.res.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+     D3D12_TEXTURE_COPY_LOCATION sl{src_res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+-    float dst_scale = float(dst_t.w) / dst_t.gw;
++    float dst_scale = float(dst_t.w) / dst_t.gw, dst_sy = float(dst_t.h) / dst_t.gh;
+     bool listed = l.count && l.src_rects;
+     uint32_t n = listed ? l.count : 1;
+     for (uint32_t i = 0; i < n; i++) {
+@@ -2180,15 +2850,15 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
+         if (listed) {
+             GuestRect r = ReadGuestRect(l.src_rects, i);
+             b.left = ScaleUnsigned(r.left, dst_scale);
+-            b.top = ScaleUnsigned(r.top, dst_scale);
++            b.top = ScaleUnsigned(r.top, dst_sy);
+             b.right = std::min(ScaleUnsigned(r.right, dst_scale), src_t.w);
+-            b.bottom = std::min(ScaleUnsigned(r.bottom, dst_scale), src_t.h);
++            b.bottom = std::min(ScaleUnsigned(r.bottom, dst_sy), src_t.h);
+             dx = b.left;
+             dy = b.top;
+             if (l.dst_points) {
+                 GuestPoint p = ReadGuestPoint(l.dst_points, i);
+                 dx = ScaleUnsigned(p.x, dst_scale);
+-                dy = ScaleUnsigned(p.y, dst_scale);
++                dy = ScaleUnsigned(p.y, dst_sy);
+             }
+         }
+         if (b.right <= b.left || b.bottom <= b.top || dx >= dst_t.w || dy >= dst_t.h) continue;
+@@ -2241,18 +2911,101 @@ void D3D12Backend::ResizeSwap() {
      GetClientRect(hwnd, &rc);
      uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
      uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
@@ -3942,7 +4297,7 @@ index 7945608..d6e6039 100644
  void D3D12Backend::FinishCapture(const Surface& front) {
      CapStep(Surface{});
      if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
-@@ -2262,6 +3003,12 @@ void D3D12Backend::FinishCapture(const Surface& front) {
+@@ -2262,6 +3015,12 @@ void D3D12Backend::FinishCapture(const Surface& front) {
          D3D12_RESOURCE_STATES st = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
          CapSave({.res = t.res.Get(), .state = &st, .fmt = t.fmt, .w = t.w, .h = t.h}, name);
      }
@@ -3955,16 +4310,18 @@ index 7945608..d6e6039 100644
      fclose(cap_.file);
      cap_.file = nullptr;
      cap_tex_.clear();
-@@ -2290,7 +3037,7 @@ void D3D12Backend::UploadGammaRamp() {
+@@ -2290,22 +3049,27 @@ void D3D12Backend::UploadGammaRamp() {
      cl_->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
  }
  
 -void D3D12Backend::BlitFrame(Target& t) {
+-    // 16:9 when the console reports a widescreen display, else 4:3
+-    bool wide = app::Widescreen();
+-    float aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
 +void D3D12Backend::BlitFrame(Target& t, D3D12_CPU_DESCRIPTOR_HANDLE rh) {
-     // 16:9 when the console reports a widescreen display, else 4:3
-     bool wide = app::Widescreen();
-     float aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
-@@ -2299,13 +3046,20 @@ void D3D12Backend::BlitFrame(Target& t) {
++    float aspect = app::ShownAspect();
+     float w = float(bb_w_);
+     float h = float(bb_h_);
      float vw = std::min(w, h * aspect);
      float vh = vw / aspect;
      float uv[4] = {0, 0, 1, 1};
@@ -3987,7 +4344,7 @@ index 7945608..d6e6039 100644
  }
  
  void D3D12Backend::RenderUi() {
-@@ -2326,10 +3080,14 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
+@@ -2326,10 +3090,22 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
      D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
      float black[4] = {0, 0, 0, 1};
      cl_->ClearRenderTargetView(rh, black, 0, nullptr);
@@ -4003,10 +4360,18 @@ index 7945608..d6e6039 100644
 +        if (t) BlitFrame(*t, rh);
 +        RenderUi();
 +    }
++    if (g_window_shot.exchange(false) && CaptureOn() && !hdr_out_) {
++        static int shots = 0;
++        Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_COPY_SOURCE);
++        std::vector<uint8_t> px;
++        CaptureLog to;
++        to.dir = diag::CaptureDir();
++        if (ReadBack(bb_[bi].Get(), bb_w_, bb_h_, px)) WriteBmp(to, ("window_" + std::to_string(++shots)).c_str(), px, bb_w_, bb_h_);
++    }
      Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
  }
  
-@@ -2359,6 +3117,7 @@ void D3D12Backend::ResetFrame() {
+@@ -2359,6 +3135,7 @@ void D3D12Backend::ResetFrame() {
      f.alloc->Reset();
      f.garbage.clear();
      f.used = 0;
@@ -4014,16 +4379,26 @@ index 7945608..d6e6039 100644
      f.srv = 0;
      cl_->Reset(f.alloc.Get(), nullptr);
      Begin();
-@@ -2423,6 +3182,8 @@ void D3D12Backend::ApplySettings() {
+@@ -2417,13 +3194,16 @@ void D3D12Backend::WaitGpuFrame(uint64_t n) {
+ 
+ void D3D12Backend::ApplySettings() {
+     if (texturedumper::Update()) ReleasePackTextures();
+-    float want = app::RenderScale(guest_h_);
++    float want = app::RenderScale(guest_h_), across = app::TargetsAcross();
+     bool remake = ext_ && ext_->Settings();
+-    if (std::fabs(want - scale_) > 1e-4f || remake) {
++    if (std::fabs(want - scale_) > 1e-4f || std::fabs(across - across_) > 1e-4f || remake) {
          Flush();
          for (auto& [key, tg] : targets_) (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
          targets_.clear();
 +        for (SpareTarget& sp : spare_targets_) free_rtv_.push_back(sp.t.view);
 +        spare_targets_.clear();
          scale_ = want;
++        across_ = across;
          if (ext_) ext_->Reset(*this);
          bound_rt_ = bound_ds_ = nullptr;
-@@ -2663,6 +3424,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
+     }
+@@ -2663,6 +3443,22 @@ void D3D12Backend::CapSave(Target& t, const char* name) {
  // the frame moves to another target: save the one it leaves
  void D3D12Backend::CapStep(const Surface& rt) {
      uint32_t d = rt.header ? mem::VirtualFromPhysical(rt.data) : 0;
@@ -4636,7 +5011,7 @@ index 0b95c4b..174ab49 100644
  
  }  // namespace gpu
 diff --git a/runtime/gpu/vulkan.cpp b/runtime/gpu/vulkan.cpp
-index 14ee2e1..b66232f 100644
+index 14ee2e1..b1d052e 100644
 --- a/runtime/gpu/vulkan.cpp
 +++ b/runtime/gpu/vulkan.cpp
 @@ -20,7 +20,15 @@
@@ -4702,7 +5077,17 @@ index 14ee2e1..b66232f 100644
      void ClearWhole(Image& img, bool depth);
      void ReleaseTargets();
      void UpdateTargetUsed(uint32_t data);
-@@ -614,7 +644,8 @@ private:
+@@ -606,7 +636,8 @@ private:
+     void UploadTarget(Target& t, const Surface& s);
+     bool CreatePixelTexture(const std::vector<uint8_t>& px, uint32_t pitch, uint32_t w, uint32_t h, Image& out);
+     VkImageView Feedback(Target& t);
+-    float TargetScale() const;  // host pixels per console pixel of the bound target
++    float TargetScale() const;   // host pixels per console pixel of the bound target, down
++    float TargetAcross() const;  // and across, more on a wide frame
+ 
+     // Draw, in call order, each callee right after its caller
+     bool DepthCopy(const State& s);
+@@ -614,7 +645,8 @@ private:
      void EnsureVertexShader(const State& s, const Assembled& a, DrawShaders& sh);
      bool BindStageTexturesAndTargets(const State& s, DrawTextures& stages);
      VkImageView BindTexture(const State& s, int stage, DrawTextures& stages);
@@ -4712,7 +5097,7 @@ index 14ee2e1..b66232f 100644
      VkImageView BindGuestTexture(const State& s, int stage, const TextureDesc& d, const FormatInfo& fi,
                                   DrawTextures& stages);
      bool CreateTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, uint64_t key);
-@@ -739,8 +770,10 @@ private:
+@@ -739,8 +771,10 @@ private:
      bool colorspace_ext_ = false;  // the instance can ask swap chains for HDR10
      // Windows HDR on the window's display: the swap chain is HDR10, SDR encoded as Windows shows it, rather than left
      // to the driver, whose SDR shows darker than Direct3D's
@@ -4723,7 +5108,15 @@ index 14ee2e1..b66232f 100644
      bool hdr_display_ = false;
      bool hdr_want_ = false;  // the swap chain was made for a display with Windows HDR on
      bool hdr_out_ = false;   // the swap chain is HDR10
-@@ -840,19 +873,19 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
+@@ -788,6 +822,7 @@ private:
+     uint32_t guest_w_ = 640;
+     uint32_t guest_h_ = 480;
+     float scale_ = 1.0f;
++    float across_ = 1.0f;  // app::TargetsAcross as the targets were made
+ 
+     // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
+     struct Late {
+@@ -840,19 +875,19 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
      g_reversed_depth = true;
      guest_w_ = width;
      guest_h_ = height;
@@ -4749,15 +5142,16 @@ index 14ee2e1..b66232f 100644
      DetectHdr();
      if (!CreateSwapChain(w, h, app::Get().vsync, hdr_display_) && !minimized_) return false;
      Begin();
-@@ -861,6 +894,7 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
+@@ -861,6 +896,8 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
      CreateSamplers();
      if (!InitUi()) return false;
      scale_ = app::RenderScale(guest_h_);
++    across_ = app::TargetsAcross();
 +    ExtSettings();
      texturedumper::Update();
      LOGR("vulkan: %ux%u guest, %ux%u window, render scale %.3f", width, height, bb_w_, bb_h_, scale_);
      started_ = true;
-@@ -926,7 +960,15 @@ bool VulkanBackend::CreateInstance() {
+@@ -926,7 +963,15 @@ bool VulkanBackend::CreateInstance() {
      VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
      ai.pApplicationName = app::kGame.log;
      ai.apiVersion = VK_API_VERSION_1_3;
@@ -4773,7 +5167,7 @@ index 14ee2e1..b66232f 100644
      uint32_t n = 0;
      vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
      std::vector<VkExtensionProperties> available(n);
-@@ -946,11 +988,16 @@ bool VulkanBackend::CreateInstance() {
+@@ -946,11 +991,16 @@ bool VulkanBackend::CreateInstance() {
      return true;
  }
  
@@ -4791,7 +5185,7 @@ index 14ee2e1..b66232f 100644
          surface_ = VK_NULL_HANDLE;
          LOGE("vulkan: no surface for the window");
          return false;
-@@ -1741,7 +1788,9 @@ Target* VulkanBackend::FindTarget(const Surface& s, bool depth) {
+@@ -1741,7 +1791,9 @@ Target* VulkanBackend::FindTarget(const Surface& s, bool depth) {
      uint32_t gw;
      uint32_t gh;
      SurfaceSize(s, gw, gh);
@@ -4802,7 +5196,7 @@ index 14ee2e1..b66232f 100644
      if (it == targets_.end() || it->second.gw != gw || it->second.gh != gh) return nullptr;
      UpdateTargetUsed(data);
      return &it->second;
-@@ -1754,7 +1803,9 @@ Target* VulkanBackend::EnsureTarget(const Surface& s, bool depth) {
+@@ -1754,7 +1806,9 @@ Target* VulkanBackend::EnsureTarget(const Surface& s, bool depth) {
      uint32_t gw;
      uint32_t gh;
      SurfaceSize(s, gw, gh);
@@ -4813,7 +5207,7 @@ index 14ee2e1..b66232f 100644
      UpdateTargetUsed(data);
      auto it = targets_.find(key);
      if (it != targets_.end() && it->second.gw == gw && it->second.gh == gh) return &it->second;
-@@ -1763,7 +1814,7 @@ Target* VulkanBackend::EnsureTarget(const Surface& s, bool depth) {
+@@ -1763,7 +1817,7 @@ Target* VulkanBackend::EnsureTarget(const Surface& s, bool depth) {
      t.depth = depth;
      t.gw = gw;
      t.gh = gh;
@@ -4822,7 +5216,7 @@ index 14ee2e1..b66232f 100644
      g_perf.targets++;
      t.data = data;
      t.bytes = depth ? gw * gh * 4 : GuestPitch(gw) * gh;
-@@ -1782,10 +1833,12 @@ void VulkanBackend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
+@@ -1782,10 +1836,12 @@ void VulkanBackend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
      targets_.erase(it);
  }
  
@@ -4834,12 +5228,12 @@ index 14ee2e1..b66232f 100644
 +bool VulkanBackend::CreateTargetResource(Target& t, const Surface& s) {
 +    float sc = scale_;
 +    ExtMakeTarget(s, t.depth, t.gw, t.gh, sc, t.fmt);
-+    t.w = std::max(1u, uint32_t(std::lround(t.gw * sc)));
++    t.w = std::max(1u, uint32_t(std::lround(t.gw * (sc == scale_ ? sc * across_ : sc))));
 +    t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
      ImageDesc d{t.depth ? kDepthVk : Vk(t.fmt), t.w, t.h, t.depth ? kDepthUsage : kColorUsage};
      if (!CreateImage(d, t.img)) return false;
      ClearWhole(t.img, t.depth);
-@@ -1813,6 +1866,8 @@ void VulkanBackend::ReleaseTargets() {
+@@ -1813,6 +1869,8 @@ void VulkanBackend::ReleaseTargets() {
          Retire(t.fb);
      }
      targets_.clear();
@@ -4848,7 +5242,20 @@ index 14ee2e1..b66232f 100644
      bound_rt_ = bound_ds_ = nullptr;
  }
  
-@@ -1968,20 +2023,106 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures&
+@@ -1887,6 +1945,12 @@ VkImageView VulkanBackend::Feedback(Target& t) {
+ }
+ 
+ float VulkanBackend::TargetScale() const {
++    const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
++    if (!t || !t->gh) return 1;
++    return float(t->h) / float(t->gh);
++}
++
++float VulkanBackend::TargetAcross() const {
+     const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
+     if (!t || !t->gw) return 1;
+     return float(t->w) / float(t->gw);
+@@ -1968,20 +2032,106 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures&
      stages.k[stage] = 1;
      stages.wide[stage] = 0;
      stages.levels[stage] = 1;
@@ -4881,7 +5288,7 @@ index 14ee2e1..b66232f 100644
 +            if (x0 + d.width > t.gw || y0 + d.height > t.gh) continue;
 +            if (VkImageView v = BindTargetWindow(stage, d, t, x0, y0, stages)) return v;
 +        }
-+    }
+     }
 +    // A depth texture laid over part of a larger depth buffer (two 512x512 shadow maps kept side by side in a
 +    // 1024x512 surface, the second texture starting 512 texels into the buffer's first row): the buffer is the
 +    // texture, read with texel coordinates over the buffer's size from where the texture starts in it.
@@ -4904,7 +5311,7 @@ index 14ee2e1..b66232f 100644
 +            tit = it;
 +            break;
 +        }
-     }
++    }
 +    if (tit != targets_.end() && plain) return BindTargetTexture(s, stage, d, tit->second, box, stages);
      return BindGuestTexture(s, stage, d, fi, stages);
  }
@@ -4959,7 +5366,7 @@ index 14ee2e1..b66232f 100644
                                               DrawTextures& stages) {
      TexInfo& info = stages.info[stage];
      if (&t == draw_ds_) return VK_NULL_HANDLE;
-@@ -1997,7 +2138,7 @@ VkImageView VulkanBackend::BindTargetTexture(const State& s, int stage, const Te
+@@ -1997,7 +2147,7 @@ VkImageView VulkanBackend::BindTargetTexture(const State& s, int stage, const Te
      // a pass shrinking it averages each tap over a console texel, else upscaled taps skip texels and ghost
      Target* rt = FindTarget(s.rt, false);
      float k = float(t.w) / (t.gw * stages.k[stage]);
@@ -4968,7 +5375,16 @@ index 14ee2e1..b66232f 100644
          stages.wide[stage] = k;
          info.flags |= kTexWide;
      }
-@@ -2411,6 +2552,9 @@ SamplerDesc StageSampler(const State& s, int i, const DrawTextures& stages, bool
+@@ -2308,7 +2458,7 @@ bool VulkanBackend::UploadConstants(const State& s, const DrawShaders& sh, const
+     FillDepthConstants(s, sh, k, c);
+     bool reads_target = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
+     float rt_shift = reads_target ? RenderTargetShift(s, sh, TargetScale()) : 0.0f;
+-    FillTextureConstants(s, stages, rt_shift, c);
++    FillTextureConstants(s, stages, rt_shift, c, TargetScale(), TargetAcross());
+     if (sh.fixed_transform) {
+         FillTransformConstants(s, size, c);
+         FillLightConstants(s, sh.fk, c);
+@@ -2411,6 +2561,9 @@ SamplerDesc StageSampler(const State& s, int i, const DrawTextures& stages, bool
          sd.mip = VK_SAMPLER_MIPMAP_MODE_NEAREST;
          sd.compare = CmpFunc(s.rs[kRsShadowFunc]);
          sd.aniso = 1;
@@ -4978,7 +5394,7 @@ index 14ee2e1..b66232f 100644
      }
      return sd;
  }
-@@ -2493,6 +2637,11 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -2493,6 +2646,11 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
      g_perf.draws++;
      if (cap_.file) CapStep(s.rt);
      if (DepthCopy(s)) return;
@@ -4990,16 +5406,77 @@ index 14ee2e1..b66232f 100644
      Assembled& a = asm_;
      {
          PerfScope perf_assemble{g_perf.assemble};
-@@ -2705,7 +2854,7 @@ void VulkanBackend::CopyByDraw(Target& src_t, Target& dst_t, const CopyList& l)
+@@ -2690,8 +2848,8 @@ void VulkanBackend::CopyByDraw(Target& src_t, Target& dst_t, const CopyList& l)
+     // the source in the guest pixels the rects use
+     float gw = src_t.gw * l.kx;
+     float gh = src_t.gh * l.ky;
+-    float src_scale = float(src_t.w) / gw;
+-    float dst_scale = float(dst_t.w) / dst_t.gw;
++    float src_scale = float(src_t.w) / gw, src_sy = float(src_t.h) / gh;
++    float dst_scale = float(dst_t.w) / dst_t.gw, dst_sy = float(dst_t.h) / dst_t.gh;
+     bool listed = l.count && l.src_rects;
+     uint32_t n = listed ? l.count : 1;
+     for (uint32_t i = 0; i < n; i++) {
+@@ -2701,17 +2859,17 @@ void VulkanBackend::CopyByDraw(Target& src_t, Target& dst_t, const CopyList& l)
+         if (listed) r = ReadDrawnRect(l.src_rects, l.dst_points, i);
+         if (r.x1 <= r.x0 || r.y1 <= r.y0) continue;
+         float x = r.dx * dst_scale;
+-        float y = r.dy * dst_scale;
++        float y = r.dy * dst_sy;
          float w = (r.x1 - r.x0) * dst_scale;
-         float h = (r.y1 - r.y0) * dst_scale;
+-        float h = (r.y1 - r.y0) * dst_scale;
++        float h = (r.y1 - r.y0) * dst_sy;
          // a Vulkan scissor starts inside the target
 -        RECT scissor{std::max(LONG(x), 0L), std::max(LONG(y), 0L), std::min(LONG(x + w), LONG(dst_t.w)),
 +        RECT scissor{std::max(LONG(x), LONG(0)), std::max(LONG(y), LONG(0)), std::min(LONG(x + w), LONG(dst_t.w)),
                       std::min(LONG(y + h), LONG(dst_t.h))};
          if (scissor.right <= scissor.left || scissor.bottom <= scissor.top) continue;
          SetViewport(x, y, w, h);
-@@ -2812,6 +2961,9 @@ void VulkanBackend::FinishCapture(const Surface& front) {
+         SetScissor(scissor);
+         float uv[4] = {r.x0 / gw, r.y0 / gh, (r.x1 - r.x0) / gw, (r.y1 - r.y0) / gh};
+-        uint32_t taps = uint32_t(std::ceil(std::max(src_scale / dst_scale, 1.0f) - kTapsSlack));
++        uint32_t taps = uint32_t(std::ceil(std::max({src_scale / dst_scale, src_sy / dst_sy, 1.0f}) - kTapsSlack));
+         Blit(src_t.img.view, uv, {.alpha = true, .taps = taps, .mul = 1 / dst_t.range, .rtv = dst_t.fmt});
+     }
+     dst_t.drawn = true;
+@@ -2722,7 +2880,7 @@ void VulkanBackend::CopyByRegion(Target& src_t, Target& dst_t, const CopyList& l
+     Transition(src_t.img, kCopySource);
+     Transition(dst_t.img, kCopyDest);
+     EndRendering();
+-    float dst_scale = float(dst_t.w) / dst_t.gw;
++    float dst_scale = float(dst_t.w) / dst_t.gw, dst_sy = float(dst_t.h) / dst_t.gh;
+     bool listed = l.count && l.src_rects;
+     uint32_t n = listed ? l.count : 1;
+     std::vector<VkImageCopy> regions;
+@@ -2736,15 +2894,15 @@ void VulkanBackend::CopyByRegion(Target& src_t, Target& dst_t, const CopyList& l
+         if (listed) {
+             GuestRect r = ReadGuestRect(l.src_rects, i);
+             left = ScaleUnsigned(r.left, dst_scale);
+-            top = ScaleUnsigned(r.top, dst_scale);
++            top = ScaleUnsigned(r.top, dst_sy);
+             right = std::min(ScaleUnsigned(r.right, dst_scale), src_t.w);
+-            bottom = std::min(ScaleUnsigned(r.bottom, dst_scale), src_t.h);
++            bottom = std::min(ScaleUnsigned(r.bottom, dst_sy), src_t.h);
+             dx = left;
+             dy = top;
+             if (l.dst_points) {
+                 GuestPoint p = ReadGuestPoint(l.dst_points, i);
+                 dx = ScaleUnsigned(p.x, dst_scale);
+-                dy = ScaleUnsigned(p.y, dst_scale);
++                dy = ScaleUnsigned(p.y, dst_sy);
+             }
+         }
+         if (right <= left || bottom <= top || dx >= dst_t.w || dy >= dst_t.h) continue;
+@@ -2795,7 +2953,7 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
+ 
+ void VulkanBackend::FinishCapture(const Surface& front) {
+     CapStep(Surface{});
+-    if (Target* f = FindTarget(front, false)) CapSave(*f, "final");
++    if (Target* f = FindTarget(front, false)) CapSave(f->img, f->w, f->h, f->range, "final");
+     for (const CapTex& t : cap_tex_) {
+         auto it = textures_.find(t.key);
+         if (it == textures_.end()) continue;
+@@ -2812,6 +2970,9 @@ void VulkanBackend::FinishCapture(const Surface& front) {
  
  // a factory made before Windows HDR was switched no longer tells
  void VulkanBackend::DetectHdr() {
@@ -5009,7 +5486,7 @@ index 14ee2e1..b66232f 100644
      HMONITOR mon = MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTONEAREST);
      if (factory_ && mon == hdr_mon_ && factory_->IsCurrent()) return;
      hdr_mon_ = mon;
-@@ -2824,13 +2976,12 @@ void VulkanBackend::DetectHdr() {
+@@ -2824,13 +2985,12 @@ void VulkanBackend::DetectHdr() {
      hdr_display_ = found && desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
      paper_nits_ = SdrWhiteNits(mon);
      LOGR("Display HDR: %s, SDR white %.0f nits", hdr_display_ ? "on" : "off", paper_nits_);
@@ -5026,7 +5503,18 @@ index 14ee2e1..b66232f 100644
      bool vsync = app::Get().vsync;
      minimized_ = !w || !h;
      if (minimized_) return;
-@@ -3046,7 +3197,11 @@ void VulkanBackend::BlitFrame(Target& t) {
+@@ -3030,9 +3190,7 @@ void VulkanBackend::DrawHdr10Frame(Target* t, Image& bb) {
+ }
+ 
+ void VulkanBackend::BlitFrame(Target& t) {
+-    // 16:9 when the console reports a widescreen display, else 4:3
+-    bool wide = app::Widescreen();
+-    float aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
++    float aspect = app::ShownAspect();
+     float w = float(bb_w_);
+     float h = float(bb_h_);
+     float vw = std::min(w, h * aspect);
+@@ -3046,7 +3204,11 @@ void VulkanBackend::BlitFrame(Target& t) {
  void VulkanBackend::RenderUi() {
      std::lock_guard lock(app::UiLock());
      ImGui_ImplVulkan_NewFrame();
@@ -5038,16 +5526,21 @@ index 14ee2e1..b66232f 100644
      ImGui::NewFrame();
      if (app::kGame.ui) app::kGame.ui(fps_);
      ImGui::Render();
-@@ -3143,7 +3298,8 @@ void VulkanBackend::WaitGpuFrame(uint64_t n) { WaitValue(present_value_[n % (kFr
+@@ -3142,10 +3304,12 @@ void VulkanBackend::WaitGpuFrame(uint64_t n) { WaitValue(present_value_[n % (kFr
+ 
  void VulkanBackend::ApplySettings() {
      if (texturedumper::Update()) ReleasePackTextures();
-     float want = app::RenderScale(guest_h_);
+-    float want = app::RenderScale(guest_h_);
 -    if (std::fabs(want - scale_) <= 1e-4f) return;
++    float want = app::RenderScale(guest_h_), across = app::TargetsAcross();
 +    bool remake = ExtSettings();
-+    if (std::fabs(want - scale_) <= 1e-4f && !remake) return;
++    if (std::fabs(want - scale_) <= 1e-4f && std::fabs(across - across_) <= 1e-4f && !remake) return;
      ReleaseTargets();
      scale_ = want;
++    across_ = across;
  }
+ 
+ // filters src into down, a w x h BGRA image made on first use, left as a copy source
 diff --git a/runtime/gpu/vulkan_api.cpp b/runtime/gpu/vulkan_api.cpp
 index 67dd635..68c603d 100644
 --- a/runtime/gpu/vulkan_api.cpp
@@ -5481,6 +5974,32 @@ index 137c57f..da8a7c5 100644
  }
  
  void Resume(Thread& t) {
+diff --git a/runtime/xdk/bink.cpp b/runtime/xdk/bink.cpp
+index 001d1e1..a5f1ebd 100644
+--- a/runtime/xdk/bink.cpp
++++ b/runtime/xdk/bink.cpp
+@@ -4,6 +4,7 @@
+ #include <unordered_set>
+ 
+ #include "xdk/hle.h"
++#include "xdk/movie_end.h"
+ 
+ using namespace kernel;
+ 
+@@ -52,5 +53,13 @@ X86_FUNC(GUEST(BinkNextFrame)) {
+             return;
+         }
+     }
++    // a film the player skipped (movie_end.h): stepped to its last frame, so the title ends it as if it was watched
++    static thread_local bool ending = false;
++    if (bink && (bink::g_end_film || bink::g_loaded) && !ending) {
++        ending = true;
++        // 0x08 frames, 0x0C the frame shown
++        while (R32(bink + 0x0C) + 2 < R32(bink + 0x08)) CallGuest(ctx, SYM(BinkNextFrame), {bink});
++        ending = false;
++    }
+     GUEST_ORIG(BinkNextFrame)(ctx, base);
+ }
 diff --git a/runtime/xdk/d3d8.cpp b/runtime/xdk/d3d8.cpp
 index 17f89c4..6285cbe 100644
 --- a/runtime/xdk/d3d8.cpp
@@ -5754,6 +6273,22 @@ index 5c4ef5c..2445356 100644
  #include <cstdint>
  #include <vector>
  
+diff --git a/runtime/xdk/movie_end.h b/runtime/xdk/movie_end.h
+new file mode 100644
+index 0000000..bad6013
+--- /dev/null
++++ b/runtime/xdk/movie_end.h
+@@ -0,0 +1,10 @@
++// A film run to its end at once: set by the game's hooks while a film the player chose to skip plays, read by
++// BinkNextFrame (bink.cpp), which then steps to the film's last frame.
++#pragma once
++#include <atomic>
++
++namespace bink {
++inline std::atomic<bool> g_end_film{false};
++// The same for the film of a loading screen, once the level it stands in for is loaded.
++inline std::atomic<bool> g_loaded{false};
++}
 diff --git a/runtime/xdk/xnet.cpp b/runtime/xdk/xnet.cpp
 index 7b1c085..6afbae2 100644
 --- a/runtime/xdk/xnet.cpp

@@ -5,6 +5,7 @@
 #include "keyboard.h"
 #include "menu.h"
 #include "watchdog.h"
+#include "wide.h"
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
 // The game's gamma ramp (console contrast) is off unless the settings turn it on: it pushes dark tones down, level 16
@@ -25,7 +26,16 @@ const app::GameInfo app::kGame = {
     .splash = L"splash",                  // optional splash.png or splash.bmp beside the exe
     .missing = L"Put the game in the assets folder: its disc image (.iso), or default.xbe with its folders beside it.",
     .images = {{"default.xbe", "PoPWW"}}, // each recompiled xbe and its exe, for title launches
-    .options = {{"skip_intros", &menu::Opt().skip_intros, nullptr},
+    .options = {{"hold_to_skip", &extras::g_hold_to_skip, nullptr},
+                {"fast_loading", &extras::g_fast_loading, nullptr},
+                {"field_of_view", nullptr, &extras::g_fov},
+                {"camera_speed_x", nullptr, &extras::g_speed_x},
+                {"camera_speed_y", nullptr, &extras::g_speed_y},
+                {"camera_invert_x", &extras::g_invert_x, nullptr},
+                {"camera_invert_y", &extras::g_invert_y, nullptr},
+                {"hud_layout", nullptr, &extras::g_hud_place},
+                {"hud_size", nullptr, &extras::g_hud_size},
+                {"skip_intros", &menu::Opt().skip_intros, nullptr},
                 {"skip_opening_cinematic", &menu::Opt().skip_opening, nullptr},
                 {"bloom", nullptr, &bloom::g_level},
                 {"soft_focus", &bloom::g_soft_focus, nullptr},
