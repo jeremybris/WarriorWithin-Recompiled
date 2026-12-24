@@ -161,6 +161,9 @@ namespace {
 // true for the frame that begins a new 1/30 s of game time: every frame at the console's pace
 bool g_picture_tick = true;
 
+// how many frames the game draws where the console drew one: 1 at the console's pace or below it
+float g_frames_per_console_frame = 1;
+
 void StepPictureClock() {
     static float time = 0;
     float step;
@@ -192,6 +195,7 @@ X86_FUNC(sub_000DA5F0) {
     const double want = smooth + carry * 0.05;
     const double rate = std::min(std::max(std::round(1.0 / want), 15.0), 1000.0);
     carry = std::min(std::max(carry + took - 1.0 / rate, -0.1), 0.1);
+    g_frames_per_console_frame = float(std::max(rate / 30, 1.0));
     app::SetGameRate(0);
     uint32_t screen = R32(0x945674);
     const float twice = float(rate * 2);
@@ -208,6 +212,53 @@ X86_FUNC(sub_000DA5F0) {
 // flickered through their pictures several times too fast. The hook sits at the head of that block (0x39FAAC) and
 // skips it (to 0x39FC09) except on the frames that begin a new 1/30 s of game time, where it runs as on the console.
 bool ParticlePictureHeld(X86Context&, uint8_t*) { return !g_picture_tick; }
+
+// Ropes and chains (object modifier type 0x14: links of a fixed length, moved by sub_0007F220 once a frame) follow the
+// time step in their motion, but three amounts in them were set for 30 frames a second:
+// - the damping (+0x20, a share of the speed) is taken off once a frame, so a swinging rope stopped too soon;
+// - the pull that keeps the end below the prince's hands straight is multiplied by the time step (0x5AACF4 is its
+//   strength), and the step comes in again when the pull moves the rope: the end whipped about, hardly held;
+// - a push (sub_00082B70, once as the prince starts to sway the rope) is a force that lasts one frame, so a short
+//   frame made it weak.
+// Each is set here for the frames there are. At 30 frames a second or fewer nothing changes. The rate counts, not the
+// time step, which the game also shortens for slow motion: that stays as on the console.
+namespace {
+
+void SetFloat(uint32_t va, float v) { std::memcpy(HostPtr(va), &v, 4); }
+
+float GetFloat(uint32_t va) {
+    float v;
+    std::memcpy(&v, HostPtr(va), 4);
+    return v;
+}
+
+}  // namespace
+
+X86_EXTERN_FUNC(__imp__sub_0007F220);
+X86_FUNC(sub_0007F220) {
+    constexpr uint32_t kPull = 0x5AACF4;
+    const float frames = g_frames_per_console_frame;
+    const uint32_t rope = R32(R32(ctx.esp + 4) + 0xC);
+    if (frames <= 1 || !rope) return __imp__sub_0007F220(ctx, base);
+    const float damping = GetFloat(rope + 0x20), pull = GetFloat(kPull);
+    if (damping > 0 && damping < 1) SetFloat(rope + 0x20, 1 - std::pow(1 - damping, 1 / frames));
+    SetFloat(kPull, pull * frames);
+    LOG_FIRST(1, "game: ropes set for %.1f frames to the console's one (damping %.3f)", frames, damping);
+    __imp__sub_0007F220(ctx, base);
+    SetFloat(rope + 0x20, damping);
+    SetFloat(kPull, pull);
+}
+
+X86_EXTERN_FUNC(__imp__sub_00082B70);
+X86_FUNC(sub_00082B70) {
+    // the push is the caller's vector: scaled for the call and put back
+    const uint32_t push = R32(ctx.esp + 4);
+    float was[3];
+    std::memcpy(was, HostPtr(push), sizeof(was));
+    for (uint32_t i = 0; i < 3; i++) SetFloat(push + i * 4, was[i] * g_frames_per_console_frame);
+    __imp__sub_00082B70(ctx, base);
+    std::memcpy(HostPtr(push), was, sizeof(was));
+}
 
 // A multi-material (GRO type 4: {interface, references, count, sub-material pointers}) adds or drops a reference on
 // each of its sub-materials by calling through the sub-material's interface: sub_003CBF60 adds, sub_003CBC90 drops.
