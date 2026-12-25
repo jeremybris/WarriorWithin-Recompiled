@@ -1,9 +1,14 @@
+#include <string>
+
+#include <toml++/toml.hpp>
+
 #include "app/app.h"
 #include "bloom.h"
 #include "smaa.h"
 #include "xdk/d3d8.h"
 #include "keyboard.h"
 #include "menu.h"
+#include "mods.h"
 #include "watchdog.h"
 #include "wide.h"
 
@@ -15,7 +20,26 @@ static const bool kRampDefault = (d3d::g_title_ramp = false);
 static void Init() {
     watchdog::Init();
     bloom::Init();
+    mods::Init();
 }
+
+// [mods] enabled in the settings file
+static void LoadMods(const void* table) {
+    mods::g_enabled = (*static_cast<const toml::table*>(table))["mods"]["enabled"].value_or(std::string());
+}
+static void SaveMods(void* table) {
+    static_cast<toml::table*>(table)->insert_or_assign("mods", toml::table{{"enabled", mods::g_enabled}});
+}
+
+// the mods that change what weapons take: the same change is in src/game/hooks.cpp
+bool g_weapons_last = false;
+const mods::Game mods::kGame = {
+    .name = "WW",
+    .archive = "prince.bf",
+    .natives = {{0x3207CBB5, 0x5969AEE1845BA544, &g_weapons_last},   // unbreakable_weapons_WW
+                {0x3D000020, 0xD72CF9F5FB086336, &g_weapons_last}},
+    .collections = {"Warrior Within Essential Fixes"},
+};
 
 const app::GameInfo app::kGame = {
     .title = L"Prince of Persia: Warrior Within",              // window and splash
@@ -42,8 +66,8 @@ const app::GameInfo app::kGame = {
                 {"hud_opacity", nullptr, &bloom::g_hud_opacity},
                 {"anti_aliasing", nullptr, &smaa::g_mode},
                 {"console_contrast", &d3d::g_title_ramp, nullptr}},  // game settings kept in the settings file
-    .load = nullptr,                      // reads more from the settings file's toml::table
-    .save = nullptr,                      // writes more into it
+    .load = LoadMods,                     // reads more from the settings file's toml::table
+    .save = SaveMods,                     // writes more into it
     .init = Init,                          // after the settings load, before the window and boot
     .loaded = nullptr,                    // image in memory, before its entry point runs
     .window = nullptr,                    // the game window is up

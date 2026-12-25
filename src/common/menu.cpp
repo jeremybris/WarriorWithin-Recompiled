@@ -19,6 +19,7 @@
 #include "audio/audio.h"
 #include "bloom.h"
 #include "gpu/backend.h"
+#include "mods.h"
 #include "smaa.h"
 #include "watchdog.h"
 #include "wide.h"
@@ -313,8 +314,8 @@ void DrawPanel(double fps) {
         ImGui::PushTextWrapPos(0);  // the notes under a setting stay inside the panel
         app::Settings& s = app::Get();
         bool display = false, other = false;
-        static const char* const kTabs[] = {"Picture", "Graphics", "Camera, HUD", "Game"};
-        switch (extras::PanelTabs(kTabs, 4, ImGui::GetContentRegionAvail().x)) {
+        static const char* const kTabs[] = {"Picture", "Graphics", "Camera, HUD", "Game", "Mods"};
+        switch (extras::PanelTabs(kTabs, 5, ImGui::GetContentRegionAvail().x)) {
             case 0:
                 display = DrawDisplay(s);
                 // HDR output and the anti-aliasing pass are the Direct3D 12 renderer's: Linux, drawn by Vulkan, leaves
@@ -329,6 +330,9 @@ void DrawPanel(double fps) {
                 break;
             case 2:
                 other |= DrawView();
+                break;
+            case 4:
+                other |= mods::Page(ImGui::GetContentRegionAvail().x);
                 break;
             default:
                 other |= DrawGame(s);

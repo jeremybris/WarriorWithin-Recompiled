@@ -405,3 +405,18 @@ X86_FUNC(sub_000BE2D0) { extras::LoadingDone(ctx, base, ORIGINAL(sub_000BE2D0));
 // a stick as the scripts read it, -1 to 1 across and up, to [esi]
 X86_EXTERN_FUNC(__imp__sub_000D5760);
 X86_FUNC(sub_000D5760) { extras::StickValue(ctx, base, ctx.esi, 0x5E339C, ORIGINAL(sub_000D5760)); }
+
+// sub_002F1D30 wears out the weapon the prince (esi) strikes with, by the weapon's +0x144, and drops it once nothing of
+// its +0x18 is left. A mod that makes weapons last (game_info.cpp) has it take nothing.
+extern bool g_weapons_last;
+X86_EXTERN_FUNC(__imp__sub_002F1D30);
+X86_FUNC(sub_002F1D30) {
+    auto vars = [](uint32_t object) { return R32(R32(R32(object + 0x18) + 4) + 0x48); };
+    const uint32_t weapon = g_weapons_last ? R32(vars(ctx.esi) + 0x1358) : 0;
+    if (!weapon) return __imp__sub_002F1D30(ctx, base);
+    const uint32_t wear = vars(weapon) + 0x144, was = R32(wear);
+    W32(wear, 0);
+    __imp__sub_002F1D30(ctx, base);
+    W32(wear, was);
+    LOG_FIRST(3, "mods: a weapon struck and took no wear");
+}
