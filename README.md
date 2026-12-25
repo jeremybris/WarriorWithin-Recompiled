@@ -39,10 +39,10 @@ little or no testing, and of the languages only English and German have been tri
 - **High frame rates** - 60, 120, 144 fps or more instead of the console's 30.
 - **Graphics** - Direct3D 12 or Vulkan (without HDR and anti-aliasing), from the next start; render scale, vertical sync, frame rate cap and anisotropic filtering.
 - **Bloom** - Off, Original (the console's resolution), High (twice that, the default) or Very High (four times).
-- **Soft focus** - on or off: the blurred copy of the picture the game lays over itself.
+- **Soft focus** - on or off (the default): the blurred copy of the picture the game lays over itself.
 - **Anti-aliasing** - Off or [SMAA](https://github.com/iryoku/smaa) (its source and licence: `third_party/smaa`),
   which smooths jagged edges over the finished picture. Direct3D 12 only.
-- **Console contrast** - on: shadows darkened as the console showed them; off (the default): the picture as the
+- **Console contrast** - on (the default): shadows darkened as the console showed them; off: the picture as the
   game drew it.
 - **No compile stutter** - compiled shaders and the list of pipelines are kept in `cache`, so only the first run
   makes them, in the background. `async_shaders = false` in `settings.toml` makes draws wait for them instead.

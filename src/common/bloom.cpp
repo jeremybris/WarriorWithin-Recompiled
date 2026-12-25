@@ -31,7 +31,7 @@
 
 namespace bloom {
 uint32_t g_level = 2;
-bool g_soft_focus = true;
+bool g_soft_focus = false;
 uint32_t g_hud_opacity = 100;
 
 namespace {

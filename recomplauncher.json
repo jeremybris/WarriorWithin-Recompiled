@@ -162,7 +162,7 @@
         { "label": "On", "set": { "soft_focus": "true" } },
         { "label": "Off", "set": { "soft_focus": "false" } }
       ],
-      "defaults": { "soft_focus": "true" }
+      "defaults": { "soft_focus": "false" }
     },
     {
       "id": "anti_aliasing", "label": "Anti-aliasing", "group": "Graphics",
@@ -180,7 +180,7 @@
         { "label": "Off", "set": { "console_contrast": "false" } },
         { "label": "On", "set": { "console_contrast": "true" } }
       ],
-      "defaults": { "console_contrast": "false" }
+      "defaults": { "console_contrast": "true" }
     },
     {
       "id": "skip_intros", "label": "Skip intro videos", "group": "Game",

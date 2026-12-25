@@ -217,10 +217,10 @@ void Defaults() {
     s.join_ip = std::move(join_ip);
     s.language = language;
     bloom::g_level = 2;
-    bloom::g_soft_focus = true;
+    bloom::g_soft_focus = false;
     bloom::g_hud_opacity = 100;
     smaa::g_mode = 0;
-    d3d::g_title_ramp = false;
+    d3d::g_title_ramp = true;
     audio::SetOutputMode(s.audio_output);
     Opt() = Options{};
     extras::Defaults();

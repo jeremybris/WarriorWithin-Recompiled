@@ -13,9 +13,9 @@
 #include "wide.h"
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
-// The game's gamma ramp (console contrast) is off unless the settings turn it on: it pushes dark tones down, level 16
-// to 7, which a television of the time lifted again and a monitor shows as black. Set before the settings load.
-static const bool kRampDefault = (d3d::g_title_ramp = false);
+// The game's gamma ramp (console contrast) is on unless the settings turn it off: it pushes dark tones down, level 16
+// to 7, as the console did; a monitor can show those as black. Set before the settings load.
+static const bool kRampDefault = (d3d::g_title_ramp = true);
 
 static void Init() {
     watchdog::Init();
