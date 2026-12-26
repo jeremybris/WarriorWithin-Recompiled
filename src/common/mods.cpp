@@ -21,7 +21,7 @@
 namespace fs = std::filesystem;
 
 namespace mods {
-std::string g_enabled;
+std::string g_enabled = kOnAtFirst;
 
 namespace {
 constexpr uint32_t kReadAhead = 4 << 20;  // more than one of the game's read blocks

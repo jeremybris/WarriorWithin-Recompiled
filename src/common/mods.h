@@ -27,6 +27,7 @@ struct Game {
     std::vector<const char*> collections;  // names of mods made of separate fixes, which may be used in part
 };
 extern const Game kGame;  // game_info.cpp
+extern const char* const kOnAtFirst;  // game_info.cpp: what [mods] enabled is on a new install
 
 struct Row {
     std::string file, name, author, version, about;

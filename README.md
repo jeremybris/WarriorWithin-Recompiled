@@ -49,7 +49,7 @@ little or no testing, and of the languages only English and German have been tri
   A release can also carry a seed, `shaders.seed` and `pipelines.seed` beside the exe: the shaders and pipelines of a
   game played before the release, so that a first run has them ready too and nothing blinks out while it is made.
 - **Mods** - the PoP Mod Manager's `.jtmod` files made for Warrior Within, in the `mods` folder beside the
-  program: each is turned on or off for the next start (all are off at first), and a button opens the folder. The game's
+  program: each is turned on or off for the next start (at first only Essential Fixes is on), and a button opens the folder. The game's
   own files are never changed: the parts a mod replaces are put together in memory as the game starts
   (`src/common/mods.cpp`). Mods are made from the PC version. Those that change the game's objects work here; the ones
   that replace scripts, which the Xbox version has built into the program, or bring models, animations or whole new

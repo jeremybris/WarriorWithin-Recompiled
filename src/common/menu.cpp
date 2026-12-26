@@ -224,6 +224,7 @@ void Defaults() {
     audio::SetOutputMode(s.audio_output);
     Opt() = Options{};
     extras::Defaults();
+    mods::g_enabled = mods::kOnAtFirst;
     app::Save();
     app::ApplyDisplay();
 }

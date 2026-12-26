@@ -23,9 +23,11 @@ static void Init() {
     mods::Init();
 }
 
+constinit const char* const mods::kOnAtFirst = "Warrior Within Essential Fixes.jtmod";
+
 // [mods] enabled in the settings file
 static void LoadMods(const void* table) {
-    mods::g_enabled = (*static_cast<const toml::table*>(table))["mods"]["enabled"].value_or(std::string());
+    mods::g_enabled = (*static_cast<const toml::table*>(table))["mods"]["enabled"].value_or(std::string(mods::kOnAtFirst));
 }
 static void SaveMods(void* table) {
     static_cast<toml::table*>(table)->insert_or_assign("mods", toml::table{{"enabled", mods::g_enabled}});
