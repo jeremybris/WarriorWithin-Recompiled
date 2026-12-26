@@ -116,8 +116,9 @@ graphics card has not been done yet.
 ## Shader seed
 
 `shaders.seed` and `pipelines.seed` beside the exe hold compiled shaders and the list of pipelines. The game reads
-from them what its own `cache` folder lacks and makes the pipelines while the title starts (Direct3D 12 only; the
-Vulkan renderer has no shader cache). To record them, put an empty file named `record-shaders.txt` beside the exe
+from them what its own `cache` folder lacks. On the first start, and after an update of the seed or the graphics
+driver, it makes the pipelines before the game goes on, with a progress bar; on later starts it makes them while the
+title starts (Direct3D 12 only; the Vulkan renderer has no shader cache). To record them, put an empty file named `record-shaders.txt` beside the exe
 (or set the `XBE_SHADER_RECORD` environment variable) and play: each time the game starts and each time it closes,
 this PC's `cache` is written beside the exe as the two files, added to a seed already there. Copy them to the `seed`
 folder of this repository and `release.bat` packs them into the zip. A seed stays good until the SDK's shader
