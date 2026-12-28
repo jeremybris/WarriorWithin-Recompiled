@@ -157,3 +157,13 @@ something is missing), then run `./build.sh`. The program is written to `out/bui
   for the settings overlay and [SDL](https://github.com/libsdl-org/SDL) for the window, input and controllers.
 
 Prince of Persia is a trademark of Ubisoft. This project is not affiliated with or endorsed by Ubisoft or Microsoft.
+
+## License
+
+This port is under the [MIT license](LICENSE). It is built on
+[XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) by TGP482, also MIT.
+SMAA keeps its own license (`third_party/smaa/LICENSE.txt`), and so do the other libraries the program is built with
+(`THIRD_PARTY.txt` in each release).
+
+The license does not cover the mods in `mods/`, which belong to their authors, or anything that comes from the game
+itself, which belongs to Ubisoft.

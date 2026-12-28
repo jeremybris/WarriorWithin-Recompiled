@@ -14,7 +14,7 @@ stage="$out/release/$name"
 rm -rf "$out/release"
 # an empty assets folder beside the program, where the game (files or .iso) goes
 mkdir -p "$stage/assets"
-cp "$out/$exe" "$out/libdxcompiler.so" "$out/libdxil.so" README.md "$sdk/THIRD_PARTY.txt" "$stage/"
+cp "$out/$exe" "$out/libdxcompiler.so" "$out/libdxil.so" README.md LICENSE "$sdk/THIRD_PARTY.txt" "$stage/"
 # for the menu's Mods page
 cp -r mods "$stage/"
 # the compiler folder without its work folder
