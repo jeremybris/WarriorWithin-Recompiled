@@ -28,7 +28,7 @@ mkdir "%OUT%\release\assets"
 rem only the runtime DLLs the executables import; xbe_recomp.exe needs its own copy, Windows only looks beside the
 rem exe it starts
 del /q "%OUT%\compiler\*.dll" 2>nul
-for %%f in (msvcp140 vcruntime140) do copy /y "%VCRUNTIME%\%%f.dll" "%OUT%\compiler\" >nul
+for %%f in (msvcp140 vcruntime140 vcruntime140_1) do copy /y "%VCRUNTIME%\%%f.dll" "%OUT%\compiler\" >nul
 rem the compiler folder without its work folder: no game code goes in the zip, the first start builds it
 rem recomplauncher.json at the top of the zip tells RecompLauncher how to set the game up and start it; no settings
 rem file goes in, a release would overwrite the player's
